@@ -5,8 +5,15 @@ edition = "2024"
 
 [dependencies]
 ab_glyph = { version = "0.2.33", default-features = false, features = ["std"] }
+encoding_rs = "0.8"
 html5ever = "0.40"
+httpdate = "1"
+mime = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "http2"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 url = "2"
 
 [dev-dependencies]
 png = "0.18.1"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
