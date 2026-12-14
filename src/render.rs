@@ -2,7 +2,7 @@
 use crate::{
     document::{Document, Link},
     dom::{NodeId, NodeKind},
-    layout::{FlowBlock, Layout, LayoutError, Word},
+    layout::{Flow, Layout, LayoutError, Word},
 };
 use ab_glyph::{Font, FontRef, ScaleFont, point};
 use std::collections::HashMap;
@@ -39,18 +39,15 @@ impl<'a> Page<'a> {
             .enumerate()
             .map(|(i, l)| (l.element.id(), i))
             .collect();
-        let mut rows = Vec::new();
-        let mut pictures = HashMap::new();
-        let mut row = Vec::new();
-        let mut gaps = Vec::new();
+        let mut flow = Flow::new(width, 8, 24);
+        let mut images = HashMap::new();
+        let space = measure(" ");
         let mut gap = false;
         // None marks the end of a block. Avoid recursion on deeply nested input.
         let mut stack = vec![Some((doc.dom().root(), None, None))];
         while let Some(event) = stack.pop() {
             let Some((node, link, inherited)) = event else {
-                if !row.is_empty() {
-                    rows.push(std::mem::take(&mut row));
-                }
+                flow.flush(0)?;
                 continue;
             };
             let name = node.html_name();
@@ -70,17 +67,17 @@ impl<'a> Page<'a> {
                 && w > 0
                 && h > 0
             {
-                if !row.is_empty() {
-                    rows.push(std::mem::take(&mut row));
-                }
                 let draw = w.min(width.saturating_sub(16)).max(1);
                 let height = ((u64::from(h) * u64::from(draw) / u64::from(w)) as u32).max(1);
-                pictures.insert(rows.len(), (node.id(), height));
-                rows.push(vec![Word {
-                    text: "\u{fffc}",
-                    link,
-                }]);
-                gaps.push((false, None, Some(draw)));
+                let y = flow.image(
+                    Word {
+                        text: "\u{fffc}",
+                        link,
+                    },
+                    draw,
+                    height,
+                )?;
+                images.insert(y, node.id());
                 gap = false;
                 continue;
             }
@@ -93,8 +90,12 @@ impl<'a> Page<'a> {
                 for part in text.split_inclusive([' ', '\t', '\n', '\r', '\x0c']) {
                     let token = part.trim_end_matches([' ', '\t', '\n', '\r', '\x0c']);
                     if !token.is_empty() {
-                        gaps.push((gap, color, None));
-                        row.push(Word { text: token, link });
+                        flow.push(
+                            Word { text: token, link },
+                            measure(token),
+                            if gap { space } else { 0 },
+                            color,
+                        )?;
                     }
                     gap = token.len() != part.len();
                 }
@@ -128,9 +129,7 @@ impl<'a> Page<'a> {
                 )
             );
             if style.display.map_or(default_block, |d| d == Display::Block) || name == Some("br") {
-                if !row.is_empty() || name == Some("br") {
-                    rows.push(std::mem::take(&mut row));
-                }
+                flow.flush(if name == Some("br") { 24 } else { 0 })?;
                 stack.push(None);
             }
             let link = ids.get(&node.id()).copied().or(link);
@@ -140,37 +139,7 @@ impl<'a> Page<'a> {
                     .map(|child| Some((child, link, color))),
             );
         }
-        if !row.is_empty() {
-            rows.push(row);
-        }
-        let space = measure(" ");
-        let blocks: Vec<_> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, words)| FlowBlock {
-                words,
-                padding: if words.is_empty() { 12 } else { 8 },
-                line_height: pictures.get(&i).map_or(24, |item| item.1),
-                space,
-            })
-            .collect();
-        let mut gaps = gaps.into_iter();
-        let layout = Layout::flow_with_spacing(width, &blocks, |word, space| {
-            let (gap, color, draw) = gaps.next().unwrap_or_default();
-            (
-                draw.unwrap_or_else(|| measure(word.text)),
-                if gap { space } else { 0 },
-                color,
-            )
-        })?;
-        let mut images = HashMap::new();
-        let mut index = 0;
-        for (i, b) in blocks.iter().enumerate() {
-            if let Some((id, _)) = pictures.get(&i) {
-                images.insert(layout.fragment(index).y, *id);
-            }
-            index += b.words.len();
-        }
+        let layout = flow.finish()?;
         let focus = Focus::new(&layout, &links);
         Ok(Self {
             layout,

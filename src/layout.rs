@@ -45,6 +45,89 @@ fn add(a: u32, b: u32) -> Result<u32, LayoutError> {
     a.checked_add(b).ok_or(LayoutError::CoordinateOverflow)
 }
 
+/// Emits final fragments directly, without buffering a paragraph of words.
+pub(crate) struct Flow<'a> {
+    layout: Layout<'a>,
+    end: Option<u32>,
+    padding: u32,
+    line_height: u32,
+}
+
+impl<'a> Flow<'a> {
+    pub fn new(width: u32, padding: u32, line_height: u32) -> Self {
+        Self {
+            layout: Layout {
+                width,
+                height: 0,
+                fragments: Vec::new(),
+            },
+            end: None,
+            padding,
+            line_height,
+        }
+    }
+
+    pub fn push(
+        &mut self,
+        word: Word<'a>,
+        advance: u32,
+        space: u32,
+        color: Option<[u8; 3]>,
+    ) -> Result<u32, LayoutError> {
+        let right = self.layout.width.saturating_sub(self.padding);
+        let mut x = self.padding;
+        let y = &mut self.layout.height;
+        if let Some(previous) = self.end {
+            if let Some(next) = previous
+                .checked_add(space)
+                .filter(|&start| start <= right && advance <= right - start)
+            {
+                x = next;
+            } else {
+                *y = add(*y, self.line_height)?;
+            }
+        } else {
+            *y = add(*y, self.padding)?;
+        }
+        self.end = Some(add(x, advance)?);
+        self.layout.fragments.push(Fragment {
+            text: word.text,
+            link: word.link,
+            color,
+            x,
+            y: *y,
+            width: advance,
+            height: self.line_height,
+        });
+        Ok(*y)
+    }
+
+    pub fn flush(&mut self, empty_height: u32) -> Result<(), LayoutError> {
+        let y = &mut self.layout.height;
+        if self.end.take().is_some() {
+            *y = add(add(*y, self.line_height)?, self.padding)?;
+        } else {
+            *y = add(*y, empty_height)?;
+        }
+        Ok(())
+    }
+
+    pub fn image(&mut self, word: Word<'a>, width: u32, height: u32) -> Result<u32, LayoutError> {
+        self.flush(0)?;
+        let normal = self.line_height;
+        self.line_height = height;
+        let y = self.push(word, width, 0, None)?;
+        self.flush(0)?;
+        self.line_height = normal;
+        Ok(y)
+    }
+
+    pub fn finish(mut self) -> Result<Layout<'a>, LayoutError> {
+        self.flush(0)?;
+        Ok(self.layout)
+    }
+}
+
 impl<'a> Layout<'a> {
     /// Long words overflow their line without creating a leading empty line.
     pub fn flow(
@@ -52,62 +135,25 @@ impl<'a> Layout<'a> {
         blocks: &[FlowBlock<'_, 'a>],
         mut measure: impl FnMut(&str) -> u32,
     ) -> Result<Self, LayoutError> {
-        Self::flow_with_spacing(width, blocks, |word, space| {
-            (measure(word.text), space, None)
-        })
-    }
-
-    pub(crate) fn flow_with_spacing(
-        width: u32,
-        blocks: &[FlowBlock<'_, 'a>],
-        mut metrics: impl FnMut(&Word, u32) -> (u32, u32, Option<[u8; 3]>),
-    ) -> Result<Self, LayoutError> {
-        let mut fragments = Vec::new();
-        let mut y = 0;
+        let mut flow = Flow::new(width, 0, 1);
         for block in blocks {
             if block.line_height == 0 {
                 return Err(LayoutError::ZeroLineHeight);
             }
-            y = add(y, block.padding)?;
-            let right = width.saturating_sub(block.padding);
-            let mut end = None;
+            flow.padding = block.padding;
+            flow.line_height = block.line_height;
+            let mut empty = true;
             for word in block.words.iter().filter(|w| !w.text.is_empty()) {
-                let (advance, space, color) = metrics(word, block.space);
-                let mut x = block.padding;
-                if let Some(previous) = end {
-                    if let Some(next) = u32::checked_add(previous, space)
-                        .filter(|&start| start <= right && advance <= right - start)
-                    {
-                        x = next;
-                    } else {
-                        y = add(y, block.line_height)?;
-                    }
-                }
-                end = Some(add(x, advance)?);
-                fragments.push(Fragment {
-                    text: word.text,
-                    link: word.link,
-                    color,
-                    x,
-                    y,
-                    width: advance,
-                    height: block.line_height,
-                });
+                flow.push(*word, measure(word.text), block.space, None)?;
+                empty = false;
             }
-            if end.is_some() {
-                y = add(y, block.line_height)?;
-            }
-            y = add(y, block.padding)?;
+            flow.flush(if empty {
+                add(block.padding, block.padding)?
+            } else {
+                0
+            })?;
         }
-        Ok(Self {
-            width,
-            height: y,
-            fragments,
-        })
-    }
-
-    pub(crate) fn fragment(&self, index: usize) -> &Fragment<'a> {
-        &self.fragments[index]
+        flow.finish()
     }
 
     pub fn height(&self) -> u32 {

@@ -100,3 +100,17 @@ fn scaled_image_after_wrapped_text_keeps_its_link() {
         "/target"
     );
 }
+
+#[test]
+fn streaming_flow_preserves_blank_lines_and_inline_spaces() {
+    let doc = parse("<p>a<span>b</span> c<br><br>d</p>");
+    let page = Page::flow(&doc, 200, |_| 8).unwrap();
+    let view = page.layout.viewport(200, 0);
+    assert_eq!(
+        view.visible()
+            .map(|f| (f.text, f.x, f.y))
+            .collect::<Vec<_>>(),
+        [("a", 8, 8), ("b", 16, 8), ("c", 32, 8), ("d", 8, 72)]
+    );
+    assert_eq!(page.layout.height(), 104);
+}
