@@ -21,13 +21,21 @@ fn main() {
         )
         .unwrap();
         for width in [152, 480] {
-            let renderer = Renderer::new(&doc, width, &font).unwrap();
+            let mut renderer = Renderer::new(&doc, width, &font).unwrap();
             let rgb = renderer.paint(112, 0).unwrap();
             assert!(rgb.as_chunks::<3>().0.iter().any(|p| p[2] > p[0]));
-            let file = fs::File::create(format!("target/{name}-{width}.png")).unwrap();
-            let mut png = png::Encoder::new(BufWriter::new(file), width, 112);
-            png.set_color(png::ColorType::Rgb);
-            png.write_header().unwrap().write_image_data(&rgb).unwrap();
+            renderer.page.key(oxide_browser::interaction::Key::Tab);
+            let focused = renderer.paint(112, 0).unwrap();
+            assert_ne!(focused, rgb);
+            for (suffix, frame) in [("", rgb), ("-focus", focused)] {
+                let file = fs::File::create(format!("target/{name}-{width}{suffix}.png")).unwrap();
+                let mut png = png::Encoder::new(BufWriter::new(file), width, 112);
+                png.set_color(png::ColorType::Rgb);
+                png.write_header()
+                    .unwrap()
+                    .write_image_data(&frame)
+                    .unwrap();
+            }
         }
     }
 }

@@ -3,8 +3,10 @@
 
 pub mod document;
 pub mod dom;
+pub mod interaction;
 pub mod layout;
 pub mod local;
+pub mod render;
 
 use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
 pub use url::Url;
@@ -123,4 +125,3 @@ impl Tab {
         Ok(())
     }
 }
-pub mod render;

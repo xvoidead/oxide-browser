@@ -7,7 +7,10 @@ use crate::{
 use ab_glyph::{Font, FontRef, ScaleFont, point};
 use std::collections::HashMap;
 
+use crate::interaction::Focus;
+
 pub struct Page<'a> {
+    pub(crate) focus: Focus,
     pub layout: Layout<'a>,
     pub links: Vec<Link<'a>>,
 }
@@ -113,7 +116,12 @@ impl<'a> Page<'a> {
                 if gaps.next() == Some(true) { space } else { 0 },
             )
         })?;
-        Ok(Self { layout, links })
+        let focus = Focus::new(&layout, &links);
+        Ok(Self {
+            layout,
+            links,
+            focus,
+        })
     }
 
     pub fn link_at(&self, height: u32, scroll: u32, x: u32, y: u32) -> Option<&Link<'a>> {
@@ -162,6 +170,15 @@ impl<'a> Renderer<'a> {
         let view = self.page.layout.viewport(height, scroll);
         let font = self.font.as_scaled(20.0);
         for f in view.visible() {
+            if f.link.is_some() && f.link == self.page.focus.id() {
+                let top = view.scroll_offset();
+                let right = (f.x + f.width).min(self.width);
+                for y in f.y.saturating_sub(top)..(f.y + f.height - top).min(height) {
+                    let start = (y * self.width + f.x) as usize;
+                    let end = (y * self.width + right) as usize;
+                    rgb.as_chunks_mut::<3>().0[start..end].fill([255, 218, 100]);
+                }
+            }
             let color = if f.link.is_some() {
                 [20, 82, 200]
             } else {
