@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
-//! Navigation state for a single browser tab. No I/O is performed.
+//! Browser navigation and document layout without I/O.
+
+pub mod layout;
 
 use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
 pub use url::Url;
