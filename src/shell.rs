@@ -2,6 +2,7 @@ mod art;
 mod forms;
 mod menu;
 pub(crate) mod model;
+mod pictures;
 mod session;
 #[cfg(test)]
 mod tests;

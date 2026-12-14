@@ -167,6 +167,32 @@ impl Network {
         PageLoad { request, load }
     }
 
+    /// Decode off the UI and async worker threads. Keep only a bounded preview.
+    pub fn preview(&self, url: Url) -> Load<image::RgbaImage> {
+        let state = self.state.clone();
+        self.submit(async move {
+            let (_, body) = state.fetch(url, Kind::Image, false).await?;
+            tokio::task::spawn_blocking(move || {
+                let mut reader = image::ImageReader::new(std::io::Cursor::new(body.bytes))
+                    .with_guessed_format()
+                    .map_err(|_| Error::InvalidImage)?;
+                let mut limits = image::Limits::default();
+                limits.max_image_width = Some(4096);
+                limits.max_image_height = Some(4096);
+                limits.max_alloc = Some(32 * 1024 * 1024);
+                reader.limits(limits);
+                let img = reader.decode().map_err(|_| Error::InvalidImage)?;
+                if img.width() > 640 || img.height() > 360 {
+                    Ok(img.thumbnail(640, 360).into_rgba8())
+                } else {
+                    Ok(img.into_rgba8())
+                }
+            })
+            .await
+            .map_err(|_| Error::Worker)?
+        })
+    }
+
     pub fn image(&self, url: Url) -> Load<Image> {
         let state = self.state.clone();
         self.submit(async move {

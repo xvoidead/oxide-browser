@@ -179,18 +179,31 @@ pub fn page(ui: &mut Ui, profile: &mut Profile, focus: &mut i32) {
     let rect = ui.available_rect_before_wrap();
     let p = ui.painter().with_clip_rect(rect);
     p.rect_filled(rect, 0, Color32::WHITE);
+    profile.tabs[profile.active]
+        .pictures
+        .update(&profile.net, ui.ctx());
     let tab = profile.current();
     let Some(doc) = tab.doc.as_ref() else { return };
     let font = FontId::proportional(17.);
     let height = rect.height() as u32;
-    let Ok(mut page) = Page::flow(doc, rect.width() as u32, |word| {
-        ui.fonts_mut(|fonts| {
-            word.chars()
-                .map(|ch| fonts.glyph_width(&font, ch))
-                .sum::<f32>()
-                .ceil() as u32
-        })
-    }) else {
+    let Ok(mut page) = Page::flow_with_images(
+        doc,
+        rect.width() as u32,
+        |word| {
+            ui.fonts_mut(|fonts| {
+                word.chars()
+                    .map(|ch| fonts.glyph_width(&font, ch))
+                    .sum::<f32>()
+                    .ceil() as u32
+            })
+        },
+        |id| {
+            tab.pictures
+                .textures
+                .get(&id)
+                .map(|t| t.size().map(|n| n as u32))
+        },
+    ) else {
         text(&p, rect.center(), "Ошибка раскладки", 16., INK);
         return;
     };
@@ -265,6 +278,19 @@ pub fn page(ui: &mut Ui, profile: &mut Profile, focus: &mut i32) {
                 2,
                 Color32::LIGHT_YELLOW,
             );
+        }
+        if let Some(texture) = page
+            .images
+            .get(&f.y)
+            .and_then(|id| tab.pictures.textures.get(id))
+        {
+            p.image(
+                texture.id(),
+                Rect::from_min_size(pos, vec2(f.width as f32, f.height as f32)),
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            continue;
         }
         let color = if let Some([r, g, b]) = f.color {
             Color32::from_rgb(r, g, b)

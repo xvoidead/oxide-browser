@@ -1,7 +1,7 @@
 //! DOM to text layout and software rasterization.
 use crate::{
     document::{Document, Link},
-    dom::NodeKind,
+    dom::{NodeId, NodeKind},
     layout::{FlowBlock, Layout, LayoutError, Word},
 };
 use ab_glyph::{Font, FontRef, ScaleFont, point};
@@ -12,6 +12,7 @@ use crate::{css::Display, interaction::Focus};
 pub struct Page<'a> {
     pub(crate) focus: Focus,
     pub layout: Layout<'a>,
+    pub images: HashMap<u32, NodeId>,
     pub links: Vec<Link<'a>>,
 }
 
@@ -20,7 +21,17 @@ impl<'a> Page<'a> {
     pub fn flow(
         doc: &'a Document,
         width: u32,
+        measure: impl FnMut(&str) -> u32,
+    ) -> Result<Self, LayoutError> {
+        Self::flow_with_images(doc, width, measure, |_| None)
+    }
+
+    /// Image blocks occupy their own row. Missing previews fall back to alt text.
+    pub fn flow_with_images(
+        doc: &'a Document,
+        width: u32,
         mut measure: impl FnMut(&str) -> u32,
+        mut image_size: impl FnMut(NodeId) -> Option<[u32; 2]>,
     ) -> Result<Self, LayoutError> {
         let links: Vec<_> = doc.links().collect();
         let ids: HashMap<_, _> = links
@@ -29,6 +40,7 @@ impl<'a> Page<'a> {
             .map(|(i, l)| (l.element.id(), i))
             .collect();
         let mut rows = Vec::new();
+        let mut pictures = HashMap::new();
         let mut row = Vec::new();
         let mut gaps = Vec::new();
         let mut gap = false;
@@ -53,11 +65,35 @@ impl<'a> Page<'a> {
             {
                 continue;
             }
-            if let NodeKind::Text(text) = node.kind() {
+            if name == Some("img")
+                && let Some([w, h]) = image_size(node.id())
+                && w > 0
+                && h > 0
+            {
+                if !row.is_empty() {
+                    rows.push(std::mem::take(&mut row));
+                }
+                let draw = w.min(width.saturating_sub(16)).max(1);
+                let height = ((u64::from(h) * u64::from(draw) / u64::from(w)) as u32).max(1);
+                pictures.insert(rows.len(), (node.id(), height));
+                rows.push(vec![Word {
+                    text: "\u{fffc}",
+                    link,
+                }]);
+                gaps.push((false, None, Some(draw)));
+                gap = false;
+                continue;
+            }
+            let text = match node.kind() {
+                NodeKind::Text(s) => Some(s.as_str()),
+                _ if name == Some("img") => node.attr("alt"),
+                _ => None,
+            };
+            if let Some(text) = text {
                 for part in text.split_inclusive([' ', '\t', '\n', '\r', '\x0c']) {
                     let token = part.trim_end_matches([' ', '\t', '\n', '\r', '\x0c']);
                     if !token.is_empty() {
-                        gaps.push((gap, color));
+                        gaps.push((gap, color, None));
                         row.push(Word { text: token, link });
                     }
                     gap = token.len() != part.len();
@@ -110,21 +146,35 @@ impl<'a> Page<'a> {
         let space = measure(" ");
         let blocks: Vec<_> = rows
             .iter()
-            .map(|words| FlowBlock {
+            .enumerate()
+            .map(|(i, words)| FlowBlock {
                 words,
                 padding: if words.is_empty() { 12 } else { 8 },
-                line_height: 24,
+                line_height: pictures.get(&i).map_or(24, |item| item.1),
                 space,
             })
             .collect();
         let mut gaps = gaps.into_iter();
         let layout = Layout::flow_with_spacing(width, &blocks, |word, space| {
-            let (gap, color) = gaps.next().unwrap_or_default();
-            (measure(word.text), if gap { space } else { 0 }, color)
+            let (gap, color, draw) = gaps.next().unwrap_or_default();
+            (
+                draw.unwrap_or_else(|| measure(word.text)),
+                if gap { space } else { 0 },
+                color,
+            )
         })?;
+        let mut images = HashMap::new();
+        let mut index = 0;
+        for (i, b) in blocks.iter().enumerate() {
+            if let Some((id, _)) = pictures.get(&i) {
+                images.insert(layout.fragment(index).y, *id);
+            }
+            index += b.words.len();
+        }
         let focus = Focus::new(&layout, &links);
         Ok(Self {
             layout,
+            images,
             links,
             focus,
         })

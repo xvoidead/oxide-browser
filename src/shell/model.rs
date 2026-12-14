@@ -45,6 +45,7 @@ pub struct WindowTab {
     pub input: String,
     pub title: String,
     pub doc: Option<Document>,
+    pub pictures: super::pictures::Pictures,
     pub forms: super::forms::Panel,
     pub load: Option<PageLoad>,
     pub error: Option<String>,
@@ -61,6 +62,7 @@ impl WindowTab {
             title: String::new(),
             doc: None,
             forms: Default::default(),
+            pictures: Default::default(),
             load: None,
             error: None,
             scroll: 0,
@@ -118,6 +120,7 @@ impl WindowTab {
                 self.input = doc.url().to_string();
                 self.title = doc.title().chars().take(100).collect();
                 self.forms = super::forms::Panel::new(&doc);
+                self.pictures = super::pictures::Pictures::new(&doc);
                 self.doc = Some(doc);
                 self.error = None;
                 true
@@ -303,6 +306,7 @@ impl Profile {
         for (i, t) in self.tabs.iter_mut().enumerate() {
             if i != self.active && Some(i) != warm && t.load.is_none() && t.doc.take().is_some() {
                 t.forms = Default::default();
+                t.pictures = Default::default();
                 t.sleeping = true;
             }
         }

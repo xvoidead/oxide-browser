@@ -103,6 +103,7 @@ impl State {
         kind: Kind,
         reload: bool,
     ) -> Result<(Url, Body), Error> {
+        let origin = url.origin();
         let limit = match kind {
             Kind::Page => self.limits.html_bytes,
             Kind::Image => self.limits.image_bytes,
@@ -110,6 +111,9 @@ impl State {
         let mut redirects = 0;
         loop {
             check(&url)?;
+            if kind == Kind::Image && url.origin() != origin {
+                return Err(Error::BlockedUrl);
+            }
             let key = &url[..url::Position::AfterQuery];
             if let Some(body) = self.cache.lock().await.lookup(key, kind, reload) {
                 return Ok((url, body));

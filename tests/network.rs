@@ -318,3 +318,11 @@ fn download_is_bounded_and_never_overwrites_files() {
     assert_eq!(wait(|| duplicate.poll()), Err(Error::Storage));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn preview_decodes_gif_off_thread() {
+    let server = Server::new();
+    let net = Network::new(Limits::default()).unwrap();
+    let mut load = net.preview(Url::parse(&server.url("/assets/p.gif")).unwrap());
+    assert_eq!(wait(|| load.poll()).unwrap().dimensions(), (1, 1));
+}

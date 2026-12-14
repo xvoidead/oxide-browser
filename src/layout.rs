@@ -106,6 +106,10 @@ impl<'a> Layout<'a> {
         })
     }
 
+    pub(crate) fn fragment(&self, index: usize) -> &Fragment<'a> {
+        &self.fragments[index]
+    }
+
     pub fn height(&self) -> u32 {
         self.height
     }

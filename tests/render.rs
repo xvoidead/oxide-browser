@@ -77,3 +77,26 @@ fn inline_and_order_resolve_independently() {
         [Some([1, 2, 3]), Some([18, 52, 86])]
     );
 }
+
+#[test]
+fn scaled_image_after_wrapped_text_keeps_its_link() {
+    let doc =
+        parse("<p>first second third</p><a href='target'><img src='logo.png' alt='logo'></a>");
+    let p = Page::flow(&doc, 96, |s| s.len() as u32 * 10).unwrap();
+    assert!(
+        p.layout
+            .viewport(500, 0)
+            .visible()
+            .any(|f| f.text == "logo")
+    );
+    let p =
+        Page::flow_with_images(&doc, 96, |s| s.len() as u32 * 10, |_| Some([640, 320])).unwrap();
+    let view = p.layout.viewport(500, 0);
+    let img = view.visible().last().unwrap();
+    assert!(p.images.contains_key(&img.y));
+    assert_eq!((img.width, img.height), (80, 40));
+    assert_eq!(
+        p.link_at(500, 0, 9, img.y + 39).unwrap().url.path(),
+        "/target"
+    );
+}

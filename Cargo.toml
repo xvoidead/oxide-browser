@@ -12,6 +12,7 @@ egui_software_backend = { version = "0.0.3", default-features = false, features 
 encoding_rs = "0.8"
 html5ever = "0.40"
 httpdate = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 mime = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "http2"] }
 rustybuzz = "0.20"
