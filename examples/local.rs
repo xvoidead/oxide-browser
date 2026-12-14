@@ -15,7 +15,9 @@ fn main() -> Result<(), LocalError> {
         .visit(&mut tab, Action::Open(HOME))?
         .expect("home fixture");
     println!("{}", home.title());
-    let next = home.links().next().expect("link to second fixture");
+    let layout =
+        oxide_browser::render::Page::flow(&home, 480, |s| s.chars().count() as u32 * 8).unwrap();
+    let next = layout.link_at(112, 0, 12, 14).expect("click on home link");
     let page = pages
         .visit(&mut tab, Action::Open(next.url.as_str()))?
         .expect("second fixture");

@@ -7,8 +7,10 @@ pub struct Word<'a> {
     pub link: Option<usize>,
 }
 
-pub struct Block<'a> {
-    pub words: &'a [Word<'a>],
+pub type Block<'a> = FlowBlock<'a, 'a>;
+
+pub struct FlowBlock<'b, 'a> {
+    pub words: &'b [Word<'a>],
     /// Uniform inner spacing on all sides.
     pub padding: u32,
     pub line_height: u32,
@@ -46,8 +48,16 @@ impl<'a> Layout<'a> {
     /// Long words overflow their line without creating a leading empty line.
     pub fn flow(
         width: u32,
-        blocks: &[Block<'a>],
+        blocks: &[FlowBlock<'_, 'a>],
         mut measure: impl FnMut(&str) -> u32,
+    ) -> Result<Self, LayoutError> {
+        Self::flow_with_spacing(width, blocks, |word, space| (measure(word.text), space))
+    }
+
+    pub(crate) fn flow_with_spacing(
+        width: u32,
+        blocks: &[FlowBlock<'_, 'a>],
+        mut metrics: impl FnMut(&Word, u32) -> (u32, u32),
     ) -> Result<Self, LayoutError> {
         let mut fragments = Vec::new();
         let mut y = 0;
@@ -59,10 +69,10 @@ impl<'a> Layout<'a> {
             let right = width.saturating_sub(block.padding);
             let mut end = None;
             for word in block.words.iter().filter(|w| !w.text.is_empty()) {
-                let advance = measure(word.text);
+                let (advance, space) = metrics(word, block.space);
                 let mut x = block.padding;
                 if let Some(previous) = end {
-                    if let Some(next) = u32::checked_add(previous, block.space)
+                    if let Some(next) = u32::checked_add(previous, space)
                         .filter(|&start| start <= right && advance <= right - start)
                     {
                         x = next;

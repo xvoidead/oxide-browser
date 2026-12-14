@@ -1,0 +1,202 @@
+//! DOM to text layout and software rasterization.
+use crate::{
+    document::{Document, Link},
+    dom::NodeKind,
+    layout::{FlowBlock, Layout, LayoutError, Word},
+};
+use ab_glyph::{Font, FontRef, ScaleFont, point};
+use std::collections::HashMap;
+
+pub struct Page<'a> {
+    pub layout: Layout<'a>,
+    pub links: Vec<Link<'a>>,
+}
+
+impl<'a> Page<'a> {
+    /// Link IDs index Document::links(), including links outside the visible tree.
+    pub fn flow(
+        doc: &'a Document,
+        width: u32,
+        mut measure: impl FnMut(&str) -> u32,
+    ) -> Result<Self, LayoutError> {
+        let links: Vec<_> = doc.links().collect();
+        let ids: HashMap<_, _> = links
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.element.id(), i))
+            .collect();
+        let mut rows = Vec::new();
+        let mut row = Vec::new();
+        let mut gaps = Vec::new();
+        let mut gap = false;
+        // None marks the end of a block. Avoid recursion on deeply nested input.
+        let mut stack = vec![Some((doc.dom().root(), None))];
+        while let Some(event) = stack.pop() {
+            let Some((node, link)) = event else {
+                if !row.is_empty() {
+                    rows.push(std::mem::take(&mut row));
+                }
+                continue;
+            };
+            let name = node.html_name();
+            if node.attr("hidden").is_some()
+                || matches!(
+                    name,
+                    Some("head" | "script" | "style" | "template" | "title" | "iframe")
+                )
+            {
+                continue;
+            }
+            if let NodeKind::Text(text) = node.kind() {
+                for part in text.split_inclusive([' ', '\t', '\n', '\r', '\x0c']) {
+                    let token = part.trim_end_matches([' ', '\t', '\n', '\r', '\x0c']);
+                    if !token.is_empty() {
+                        gaps.push(gap);
+                        row.push(Word { text: token, link });
+                    }
+                    gap = token.len() != part.len();
+                }
+                continue;
+            }
+            if matches!(
+                name,
+                Some(
+                    "p" | "div"
+                        | "main"
+                        | "article"
+                        | "section"
+                        | "nav"
+                        | "header"
+                        | "footer"
+                        | "aside"
+                        | "li"
+                        | "ul"
+                        | "ol"
+                        | "blockquote"
+                        | "pre"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "tr"
+                        | "br"
+                        | "hr"
+                )
+            ) {
+                if !row.is_empty() || name == Some("br") {
+                    rows.push(std::mem::take(&mut row));
+                }
+                stack.push(None);
+            }
+            let link = ids.get(&node.id()).copied().or(link);
+            stack.extend(node.children().rev().map(|child| Some((child, link))));
+        }
+        if !row.is_empty() {
+            rows.push(row);
+        }
+        let space = measure(" ");
+        let blocks: Vec<_> = rows
+            .iter()
+            .map(|words| FlowBlock {
+                words,
+                padding: if words.is_empty() { 12 } else { 8 },
+                line_height: 24,
+                space,
+            })
+            .collect();
+        let mut gaps = gaps.into_iter();
+        let layout = Layout::flow_with_spacing(width, &blocks, |word, space| {
+            (
+                measure(word.text),
+                if gaps.next() == Some(true) { space } else { 0 },
+            )
+        })?;
+        Ok(Self { layout, links })
+    }
+
+    pub fn link_at(&self, height: u32, scroll: u32, x: u32, y: u32) -> Option<&Link<'a>> {
+        let id = self.layout.viewport(height, scroll).link_at(x, y)?;
+        self.links.get(id)
+    }
+}
+
+/// A page measured and painted with the same borrowed TrueType font.
+pub struct Renderer<'a> {
+    pub page: Page<'a>,
+    font: FontRef<'a>,
+    width: u32,
+}
+
+#[derive(Debug)]
+pub enum RenderError {
+    InvalidFont,
+    Layout(LayoutError),
+    FrameTooLarge,
+}
+
+impl<'a> Renderer<'a> {
+    pub fn new(doc: &'a Document, width: u32, font_bytes: &'a [u8]) -> Result<Self, RenderError> {
+        let font = FontRef::try_from_slice(font_bytes).map_err(|_| RenderError::InvalidFont)?;
+        let scaled = font.as_scaled(20.0);
+        let page = Page::flow(doc, width, |s| {
+            s.chars()
+                .map(|c| scaled.h_advance(scaled.glyph_id(c)))
+                .sum::<f32>()
+                .ceil() as u32
+        })
+        .map_err(RenderError::Layout)?;
+        Ok(Self { page, font, width })
+    }
+
+    /// Packed RGB8 pixels on white. Limit the frame allocation to 64 MiB.
+    pub fn paint(&self, height: u32, scroll: u32) -> Result<Vec<u8>, RenderError> {
+        let len = self
+            .width
+            .checked_mul(height)
+            .and_then(|n| n.checked_mul(3))
+            .filter(|&n| n <= 64 * 1024 * 1024)
+            .ok_or(RenderError::FrameTooLarge)?;
+        let mut rgb = vec![255; len as usize];
+        let view = self.page.layout.viewport(height, scroll);
+        let font = self.font.as_scaled(20.0);
+        for f in view.visible() {
+            let color = if f.link.is_some() {
+                [20, 82, 200]
+            } else {
+                [24, 30, 40]
+            };
+            let baseline =
+                (i64::from(f.y) - i64::from(view.scroll_offset())) as f32 + font.ascent() + 2.;
+            let mut x = f.x as f32;
+            for c in f.text.chars() {
+                if x >= self.width as f32 {
+                    break;
+                }
+                let id = font.glyph_id(c);
+                let glyph = id.with_scale_and_position(20., point(x, baseline));
+                x += font.h_advance(id);
+                if let Some(outline) = font.outline_glyph(glyph) {
+                    let min = outline.px_bounds().min;
+                    outline.draw(|dx, dy, a| {
+                        let px = min.x as i64 + i64::from(dx);
+                        let py = min.y as i64 + i64::from(dy);
+                        if px < 0
+                            || py < 0
+                            || px >= i64::from(self.width)
+                            || py >= i64::from(height)
+                        {
+                            return;
+                        }
+                        let i = ((py as u32 * self.width + px as u32) * 3) as usize;
+                        for (dst, src) in rgb[i..i + 3].iter_mut().zip(color) {
+                            *dst = (*dst as f32 * (1. - a) + src as f32 * a).round() as u8;
+                        }
+                    });
+                }
+            }
+        }
+        Ok(rgb)
+    }
+}

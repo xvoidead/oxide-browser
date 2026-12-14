@@ -4,5 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ab_glyph = { version = "0.2.33", default-features = false, features = ["std"] }
 html5ever = "0.40"
 url = "2"
+
+[dev-dependencies]
+png = "0.18.1"
