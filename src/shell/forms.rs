@@ -67,6 +67,45 @@ impl Panel {
                                         }
                                         r
                                     }
+                                    Kind::TextArea => {
+                                        let label = ui.label(&f.label);
+                                        ui.add(
+                                            TextEdit::multiline(&mut f.value)
+                                                .desired_width(220.)
+                                                .desired_rows(3)
+                                                .interactive(!f.readonly),
+                                        )
+                                        .labelled_by(label.id)
+                                    }
+                                    Kind::Select(choices) => {
+                                        let selected = choices
+                                            .iter()
+                                            .find(|c| c.value == f.value)
+                                            .map_or("", |c| c.label.as_str());
+                                        let label = ui.label(&f.label);
+                                        let mut combo = egui::ComboBox::from_id_salt(("select", i))
+                                            .selected_text(selected)
+                                            .show_ui(ui, |ui| {
+                                                let mut changed = false;
+                                                for choice in choices {
+                                                    if ui
+                                                        .selectable_label(
+                                                            f.value == choice.value,
+                                                            &choice.label,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        f.value.clone_from(&choice.value);
+                                                        changed = true;
+                                                    }
+                                                }
+                                                changed
+                                            });
+                                        if combo.inner == Some(true) {
+                                            combo.response.mark_changed();
+                                        }
+                                        combo.response.labelled_by(label.id)
+                                    }
                                     Kind::Checkbox(v) => ui.checkbox(v, &f.label),
                                     Kind::Submit => {
                                         has_button = true;

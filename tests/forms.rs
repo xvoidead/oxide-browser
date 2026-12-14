@@ -57,3 +57,16 @@ fn no_fallback_to_get() {
         assert!(forms(html).is_empty());
     }
 }
+
+#[test]
+fn labels_options_and_multiline_submission() {
+    let mut list = forms(
+        "<label for=note>Комментарий</label><form><textarea id=note name=n>One\nTwo</textarea><select required name=s><option value=''>Choose<option disabled>x<option value=y selected>Yes</select></form>",
+    );
+    let f = &mut list[0];
+    assert_eq!(f.fields[0].label, "Комментарий");
+    assert_eq!(f.submit(None).unwrap().query(), Some("n=One%0D%0ATwo&s=y"));
+    f.fields[1].value.clear();
+    assert_eq!(f.submit(None), Err(SubmitError::Required(1)));
+    assert!(forms("<form style='display:none'><input name=q></form>").is_empty());
+}
