@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! Browser navigation and document layout without I/O.
 
+pub mod document;
+pub mod dom;
 pub mod layout;
 
 use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
