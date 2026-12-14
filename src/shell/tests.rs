@@ -391,3 +391,79 @@ fn transition_reverses_and_stops_requesting_frames() {
     }
     assert_eq!(frame(0.5, false), (0., Duration::MAX));
 }
+
+#[test]
+fn pointer_activation_after_scroll_commits_a_local_page() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        time::Instant,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let home = Url::parse(&format!(
+        "http://{}/first-screen.html",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let mut profile = Profile::new(false).unwrap();
+    profile.current().doc = Some(
+        Document::parse(
+            home.clone(),
+            include_str!("../../examples/pages/first-screen.html"),
+        )
+        .unwrap()
+        .into(),
+    );
+    profile.current().scroll = u32::MAX;
+    let ctx = Context::default();
+    theme(&ctx);
+    let mut frame = |events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360., 120.))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| view::page(ui, &mut profile));
+    };
+    // The centered link ends 22px (margin) + 24px (padding) + 12px above the edge.
+    let pos = pos2(180., 50.);
+    frame(vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    assert!(profile.tab().scroll > 0);
+    assert_eq!(
+        profile.tab().input,
+        home.join("next.html").unwrap().as_str()
+    );
+    let start = Instant::now();
+    while profile.tab().load.is_some() {
+        if let Ok((mut stream, _)) = listener.accept() {
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = std::io::BufReader::new(&mut stream);
+            let mut bytes = Vec::new();
+            for byte in (&mut reader).bytes().take(16384) {
+                bytes.push(byte.unwrap());
+                if bytes.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            assert!(bytes.starts_with(b"GET /next.html "));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>Clicked</title>").unwrap();
+        }
+        profile.tick();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(profile.tab().title, "Clicked");
+    assert_eq!(profile.tab().scroll, 0);
+}

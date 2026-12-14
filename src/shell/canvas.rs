@@ -15,16 +15,22 @@ self_cell::self_cell! {
     }
 }
 
-fn font() -> &'static [u8] {
-    #[cfg(windows)]
-    if let Some(font) = super::system_font() {
-        return font;
-    }
+fn fonts() -> Vec<&'static [u8]> {
     static DEFAULT: OnceLock<FontDefinitions> = OnceLock::new();
     let defs = DEFAULT.get_or_init(FontDefinitions::default);
-    &defs.font_data[&defs.families[&FontFamily::Proportional][0]].font
+    let mut list = Vec::new();
+    #[cfg(windows)]
+    if let Some(font) = super::system_font() {
+        list.push(font);
+    }
+    list.extend(
+        defs.families[&FontFamily::Proportional]
+            .iter()
+            .chain(defs.families[&FontFamily::Monospace].first())
+            .map(|name| defs.font_data[name].font.as_ref()),
+    );
+    list
 }
-
 #[derive(Default)]
 pub struct Canvas {
     scene: Option<Scene>,
@@ -54,7 +60,7 @@ impl Canvas {
                 .is_none_or(|s| !Arc::ptr_eq(doc, s.borrow_owner()))
         {
             self.scene = Some(Scene::try_new(doc.clone(), |d| {
-                Renderer::with_images(d, width, font(), |id| {
+                Renderer::with_fonts(d, width, fonts(), |id| {
                     pictures
                         .textures
                         .get(&id)

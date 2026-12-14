@@ -240,8 +240,7 @@ impl<'a> Page<'a> {
 /// A page measured and painted with the same borrowed TrueType font.
 pub struct Renderer<'a> {
     pub page: Page<'a>,
-    font: FontRef<'a>,
-    face: rustybuzz::Face<'a>,
+    fonts: Vec<Typeface<'a>>,
     width: u32,
 }
 
@@ -250,6 +249,17 @@ pub enum RenderError {
     InvalidFont,
     Layout(LayoutError),
     FrameTooLarge,
+}
+
+struct Typeface<'a> {
+    font: FontRef<'a>,
+    face: rustybuzz::Face<'a>,
+}
+fn select_font<'a, 'f>(fonts: &'f [Typeface<'a>], text: &str) -> &'f Typeface<'a> {
+    fonts
+        .iter()
+        .find(|f| text.chars().all(|c| f.font.glyph_id(c).0 != 0))
+        .unwrap_or(&fonts[0])
 }
 
 fn shape(face: &rustybuzz::Face<'_>, text: &str) -> rustybuzz::GlyphBuffer {
@@ -269,20 +279,40 @@ impl<'a> Renderer<'a> {
         font_bytes: &'a [u8],
         image_size: impl FnMut(NodeId) -> Option<[u32; 2]>,
     ) -> Result<Self, RenderError> {
-        let font = FontRef::try_from_slice(font_bytes).map_err(|_| RenderError::InvalidFont)?;
-        let face = rustybuzz::Face::from_slice(font_bytes, 0).ok_or(RenderError::InvalidFont)?;
+        Self::with_fonts(doc, width, [font_bytes], image_size)
+    }
 
+    /// Use the first font covering the entire word, keeping shaping clusters intact.
+    pub fn with_fonts(
+        doc: &'a Document,
+        width: u32,
+        sources: impl IntoIterator<Item = &'a [u8]>,
+        image_size: impl FnMut(NodeId) -> Option<[u32; 2]>,
+    ) -> Result<Self, RenderError> {
+        let fonts: Vec<_> = sources
+            .into_iter()
+            .filter_map(|bytes| {
+                Some(Typeface {
+                    font: FontRef::try_from_slice(bytes).ok()?,
+                    face: rustybuzz::Face::from_slice(bytes, 0)?,
+                })
+            })
+            .collect();
+        if fonts.is_empty() {
+            return Err(RenderError::InvalidFont);
+        }
         let mut advances = HashMap::new();
         let page = Page::styled(
             doc,
             width,
             |s, size| {
-                let scale = font.as_scaled(f32::from(size)).h_scale_factor();
                 let advances = advances.entry(size).or_insert_with(HashMap::new);
                 if let Some(width) = advances.get(s) {
                     return *width;
                 }
-                let advance = shape(&face, s)
+                let selected = select_font(&fonts, s);
+                let scale = selected.font.as_scaled(f32::from(size)).h_scale_factor();
+                let advance = shape(&selected.face, s)
                     .glyph_positions()
                     .iter()
                     .map(|pos| pos.x_advance as f32)
@@ -296,12 +326,7 @@ impl<'a> Renderer<'a> {
             image_size,
         )
         .map_err(RenderError::Layout)?;
-        Ok(Self {
-            page,
-            font,
-            face,
-            width,
-        })
+        Ok(Self { page, fonts, width })
     }
     /// Packed RGB8 pixels on white. Limit the frame allocation to 64 MiB.
     pub fn paint(&self, height: u32, scroll: u32) -> Result<Vec<u8>, RenderError> {
@@ -357,7 +382,8 @@ impl<'a> Renderer<'a> {
             });
             // Rasterize relative to the line so scroll offsets cannot change subpixel coverage.
             let size = f32::from(f.font_size);
-            let font = self.font.as_scaled(size);
+            let selected = select_font(&self.fonts, f.text);
+            let font = selected.font.as_scaled(size);
             let line_y = i64::from(f.y) - i64::from(view.scroll_offset());
             let baseline = font.ascent() + (f.height as f32 - size) * 0.5;
             if f.underline {
@@ -370,7 +396,7 @@ impl<'a> Renderer<'a> {
                 }
             }
             let mut x = f.x as f32;
-            let run = shape(&self.face, f.text);
+            let run = shape(&selected.face, f.text);
             let scale = font.h_scale_factor();
             for (info, pos) in run.glyph_infos().iter().zip(run.glyph_positions()) {
                 if x >= self.width as f32 {
