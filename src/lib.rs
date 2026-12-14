@@ -64,6 +64,11 @@ impl Tab {
         self.history.get(self.cursor)
     }
 
+    /// Only confirmed addresses are part of the session snapshot.
+    pub fn history(&self) -> (impl ExactSizeIterator<Item = &Url>, usize) {
+        (self.history.iter(), self.cursor)
+    }
+
     /// Returns None for unavailable history actions. Only a valid new
     /// request supersedes a pending one.
     pub fn begin(&mut self, action: Action<'_>) -> Result<Option<Request>, NavigationError> {
