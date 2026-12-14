@@ -24,6 +24,7 @@ impl Image {
 pub(super) fn check_type(kind: Kind, mime: &Mime) -> Result<(), Error> {
     match (kind, mime.essence_str()) {
         (Kind::Page, "text/html")
+        | (Kind::Stylesheet, "text/css")
         | (Kind::Image, "image/png" | "image/jpeg" | "image/gif" | "image/webp") => Ok(()),
         _ => Err(Error::MediaType),
     }

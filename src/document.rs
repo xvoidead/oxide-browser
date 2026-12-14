@@ -51,6 +51,31 @@ impl Document {
         })
     }
 
+    pub(crate) fn stylesheet_links(&self) -> Vec<(crate::dom::NodeId, Url)> {
+        self.dom
+            .elements()
+            .filter(|n| {
+                n.html_name() == Some("link")
+                    && n.attr("disabled").is_none()
+                    && crate::css::screen(*n)
+            })
+            .filter_map(|n| {
+                let rel = n.attr("rel")?.split_ascii_whitespace();
+                if !rel.clone().any(|r| r.eq_ignore_ascii_case("stylesheet"))
+                    || rel.clone().any(|r| r.eq_ignore_ascii_case("alternate"))
+                {
+                    return None;
+                }
+                let href = n.attr("href")?.trim();
+                if href.is_empty() {
+                    return None;
+                }
+                let url = self.resolve_url(href).ok()?;
+                (url.origin() == self.url.origin()).then_some((n.id(), url))
+            })
+            .take(8)
+            .collect()
+    }
     pub fn dom(&self) -> &Dom {
         &self.dom
     }

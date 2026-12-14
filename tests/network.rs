@@ -48,6 +48,10 @@ impl Server {
                 }
                 hits.fetch_add(1, Ordering::SeqCst);
                 let (status, headers, body): (_, _, &[u8]) = match path {
+                    "/styled"=>("200 OK","Content-Type: text/html",br#"<style>p{color:red}</style><link rel=stylesheet href=/a.css><style>i{color:green}</style><link rel=stylesheet media=print href=/print.css><link rel=stylesheet href=https://example.invalid/x><link rel=stylesheet href=/bad.css><link rel=stylesheet href=/away.css><p>one<i>two</i></p>"#),
+                    "/a.css"=>("200 OK","Content-Type: text/css",b"p,i {color:blue}"),
+                    "/bad.css"=>("200 OK","Content-Type: text/plain",b"p{display:none}"),
+                    "/away.css"=>("302 Found","Location: https://example.invalid/x",b""),
                     "/gzip" => ("200 OK", "Content-Type: text/html\r\nContent-Encoding: gzip",
                         b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x0a\x4b\x4c\x1c\x05\x89\x23\x18\x00\x00\x51\x70\x51\xf9\x00\x02\x00\x00"),
                     "/go" => ("302 Found", "Location: dir/page", b""),
@@ -325,4 +329,17 @@ fn preview_decodes_gif_off_thread() {
     let net = Network::new(Limits::default()).unwrap();
     let mut load = net.preview(Url::parse(&server.url("/assets/p.gif")).unwrap());
     assert_eq!(wait(|| load.poll()).unwrap().dimensions(), (1, 1));
+}
+
+#[test]
+fn sheets_respect_source_order_mime_media_and_origin() {
+    let (server, net, mut tab) = setup();
+    let doc = visit(&net, &mut tab, &server.url("/styled")).unwrap();
+    let page = oxide_browser::render::Page::flow(&doc, 320, |_| 8).unwrap();
+    let view = page.layout.viewport(200, 0);
+    assert_eq!(
+        view.visible().map(|f| f.color).collect::<Vec<_>>(),
+        [Some([0, 0, 255]), Some([0, 128, 0])]
+    );
+    assert_eq!(server.hits.load(Ordering::SeqCst), 4);
 }

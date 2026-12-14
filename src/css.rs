@@ -121,15 +121,30 @@ impl Cascade {
 
 #[derive(Default)]
 pub(crate) struct Styles(HashMap<NodeId, Style>);
+pub(crate) fn screen(n: NodeRef<'_>) -> bool {
+    n.attr("media").is_none_or(|m| {
+        m.split(',').any(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "" | "all" | "screen"
+            )
+        })
+    })
+}
 impl Styles {
     pub fn new(dom: &Dom) -> Self {
+        Self::with_sheets(dom, &HashMap::new())
+    }
+    pub(crate) fn with_sheets(dom: &Dom, sheets: &HashMap<NodeId, String>) -> Self {
         let mut rules = HashMap::<String, Cascade>::new();
         let mut order = 0;
         for tag in dom
             .elements()
-            .filter(|n| n.html_name() == Some("style") && n.attr("media").is_none())
+            .filter(|n| matches!(n.html_name(), Some("style" | "link")) && screen(*n))
         {
-            for text in tag.text() {
+            let external = sheets.get(&tag.id()).map(String::as_str);
+            let inline = tag.text().filter(|_| tag.html_name() == Some("style"));
+            for text in inline.chain(external) {
                 let mut rest = text;
                 let mut css = String::new();
                 while let Some((before, comment)) = rest.split_once("/*") {

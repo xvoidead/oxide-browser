@@ -106,12 +106,13 @@ impl State {
         let origin = url.origin();
         let limit = match kind {
             Kind::Page => self.limits.html_bytes,
+            Kind::Stylesheet => self.limits.html_bytes.min(256 * 1024),
             Kind::Image => self.limits.image_bytes,
         };
         let mut redirects = 0;
         loop {
             check(&url)?;
-            if kind == Kind::Image && url.origin() != origin {
+            if kind != Kind::Page && url.origin() != origin {
                 return Err(Error::BlockedUrl);
             }
             let key = &url[..url::Position::AfterQuery];

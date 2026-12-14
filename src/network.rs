@@ -66,6 +66,7 @@ impl Default for Limits {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Page,
+    Stylesheet,
     Image,
 }
 
@@ -158,8 +159,32 @@ impl Network {
         let url = request.url().clone();
         let load = self.submit(async move {
             let (url, body) = state.fetch(url, Kind::Page, reload).await?;
+            let limit = state.limits.html_bytes;
+            let mut doc = tokio::task::spawn_blocking(move || content::document(url, body, limit))
+                .await
+                .map_err(|_| Error::Worker)??;
+            let candidates = doc.stylesheet_links();
+            if candidates.is_empty() {
+                return Ok(doc);
+            }
+            // Missing styles never invalidate a successfully fetched HTML document.
+            let mut sheets = std::collections::HashMap::new();
+            let budget = Duration::from_secs(3).min(state.limits.timeout / 3);
+            let _ = tokio::time::timeout(budget, async {
+                for (id, url) in candidates {
+                    if let Ok((_, sheet)) = state.fetch(url, Kind::Stylesheet, reload).await {
+                        let text = String::from_utf8_lossy(&sheet.bytes);
+                        sheets.insert(id, text.trim_start_matches('\u{feff}').to_owned());
+                    }
+                }
+            })
+            .await;
+            if sheets.is_empty() {
+                return Ok(doc);
+            }
             tokio::task::spawn_blocking(move || {
-                content::document(url, body, state.limits.html_bytes)
+                doc.styles = crate::css::Styles::with_sheets(doc.dom(), &sheets);
+                Ok(doc)
             })
             .await
             .map_err(|_| Error::Worker)?
