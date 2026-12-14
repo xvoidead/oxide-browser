@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
-//! Browser navigation and document layout without I/O.
+//! Browser navigation, documents, rendering and background networking.
 
 pub mod document;
 pub mod dom;
 pub mod interaction;
 pub mod layout;
 pub mod local;
+pub mod network;
 pub mod render;
 
 use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
