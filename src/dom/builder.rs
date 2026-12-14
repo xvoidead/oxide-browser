@@ -1,6 +1,6 @@
 use super::{Dom, Element, Node, NodeId, NodeKind};
 use html5ever::{
-    Attribute, QualName, parse_document,
+    Attribute, ParseOpts, QualName, parse_document,
     tendril::{StrTendril, TendrilSink},
     tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink},
 };
@@ -18,7 +18,10 @@ impl Dom {
             quirks: QuirksMode::NoQuirks,
         };
         dom.create(NodeKind::Document);
-        parse_document(Builder(RefCell::new(dom)), Default::default()).one(source)
+        // Oxide does not run scripts. Parse the fallback markup in noscript.
+        let mut options = ParseOpts::default();
+        options.tree_builder.scripting_enabled = false;
+        parse_document(Builder(RefCell::new(dom)), options).one(source)
     }
 
     fn create(&mut self, kind: NodeKind) -> NodeId {
