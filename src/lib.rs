@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! Browser navigation, documents, rendering and background networking.
 
+mod box_style;
+mod boxes;
 mod css;
 pub mod document;
 pub mod dom;

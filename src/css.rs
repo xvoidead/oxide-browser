@@ -1,6 +1,7 @@
 //! Small author cascade for the text backend. Unsupported selectors are ignored.
+type Declarations = Box<[(Arc<str>, Arc<str>)]>;
 use crate::dom::{Dom, NodeId, NodeRef};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Style {
@@ -22,6 +23,8 @@ pub(crate) enum Display {
     None,
     Block,
     Inline,
+    Flex,
+    Grid,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -33,7 +36,7 @@ pub(crate) enum Align {
 }
 
 type Rank = (bool, u32, usize);
-#[derive(Default, Copy, Clone)]
+#[derive(Default, Clone)]
 struct Cascade {
     background: Option<(Rank, [u8; 3])>,
     size: Option<(Rank, u16)>,
@@ -42,6 +45,7 @@ struct Cascade {
     width: Option<(Rank, Length)>,
     max_width: Option<(Rank, Length)>,
     underline: Option<(Rank, bool)>,
+    geometry: Vec<(Rank, Arc<str>, Arc<str>)>,
     color: Option<(Rank, [u8; 3])>,
     align: Option<(Rank, Align)>,
     line_height: Option<(Rank, u16)>,
@@ -56,7 +60,7 @@ fn choose<T: Copy>(slot: &mut Option<(Rank, T)>, value: Option<(Rank, T)>) {
     }
 }
 
-fn rgb(s: &str) -> Option<[u8; 3]> {
+pub(crate) fn rgb(s: &str) -> Option<[u8; 3]> {
     match s {
         "red" => Some([255, 0, 0]),
         "blue" => Some([0, 0, 255]),
@@ -105,6 +109,9 @@ impl Cascade {
         if let Some((rank, _)) = &mut self.underline {
             rank.1 = weight;
         }
+        for (rank, _, _) in &mut self.geometry {
+            rank.1 = weight;
+        }
         if let Some((rank, _)) = &mut self.color {
             rank.1 = weight;
         }
@@ -118,7 +125,14 @@ impl Cascade {
             rank.1 = weight;
         }
     }
-    fn merge(&mut self, other: Self) {
+    fn merge(&mut self, other: &Self) {
+        self.geometry.extend(
+            other
+                .geometry
+                .iter()
+                .take(128usize.saturating_sub(self.geometry.len()))
+                .cloned(),
+        );
         choose(&mut self.background, other.background);
         choose(&mut self.size, other.size);
         choose(&mut self.margin, other.margin);
@@ -140,7 +154,13 @@ impl Cascade {
             let important = value.strip_suffix("!important");
             let value = important.unwrap_or(&value).trim();
             let rank = (important.is_some(), specificity, order);
-            match key.trim().to_ascii_lowercase().as_str() {
+            let key = key.trim().to_ascii_lowercase();
+            if crate::box_style::supports(&key) && value.len() <= 1024 && self.geometry.len() < 128
+            {
+                self.geometry
+                    .push((rank, key.as_str().into(), value.into()));
+            }
+            match key.as_str() {
                 "color" => choose(&mut self.color, rgb(value).map(|c| (rank, c))),
                 "background" | "background-color" => {
                     choose(&mut self.background, rgb(value).map(|v| (rank, v)))
@@ -183,6 +203,8 @@ impl Cascade {
                         "none" => Display::None,
                         "block" => Display::Block,
                         "inline" => Display::Inline,
+                        "flex" | "inline-flex" => Display::Flex,
+                        "grid" | "inline-grid" => Display::Grid,
                         _ => continue,
                     };
                     choose(&mut self.display, Some((rank, d)));
@@ -194,7 +216,10 @@ impl Cascade {
 }
 
 #[derive(Default)]
-pub(crate) struct Styles(HashMap<NodeId, Style>);
+pub(crate) struct Styles(
+    HashMap<NodeId, Style>,
+    pub(crate) HashMap<NodeId, Declarations>,
+);
 pub(crate) fn screen(n: NodeRef<'_>) -> bool {
     n.attr("media").is_none_or(|m| {
         m.split(',').any(|v| {
@@ -206,12 +231,19 @@ pub(crate) fn screen(n: NodeRef<'_>) -> bool {
     })
 }
 impl Styles {
+    pub fn has_containers(&self) -> bool {
+        self.0
+            .values()
+            .any(|s| matches!(s.display, Some(Display::Flex | Display::Grid)))
+    }
     pub fn new(dom: &Dom) -> Self {
         Self::with_sheets(dom, &HashMap::new())
     }
     pub(crate) fn with_sheets(dom: &Dom, sheets: &HashMap<NodeId, String>) -> Self {
         let mut rules = HashMap::<String, Vec<(Selector, Cascade)>>::new();
         let mut order = 0;
+        // Bound fan-out from comma-separated selectors and repeated class matches.
+        let mut rule_budget = 32768usize;
         for tag in dom
             .elements()
             .filter(|n| matches!(n.html_name(), Some("style" | "link")) && screen(*n))
@@ -241,7 +273,11 @@ impl Styles {
                         let Some((key, selector, weight)) = Selector::parse(selector) else {
                             continue;
                         };
-                        let mut rule = declarations;
+                        if declarations.geometry.len() > rule_budget {
+                            declarations.geometry.clear();
+                        }
+                        rule_budget -= declarations.geometry.len();
+                        let mut rule = declarations.clone();
                         rule.set_weight(weight);
                         rules.entry(key).or_default().push((selector, rule));
                     }
@@ -249,6 +285,7 @@ impl Styles {
             }
         }
         let mut result = Self::default();
+        let mut property_budget = 65536usize;
         let mut budget = 4_000_000usize;
         for n in dom.elements() {
             let mut c = Cascade::default();
@@ -259,7 +296,7 @@ impl Styles {
                             break;
                         }
                         if selector.matches(n, &mut budget) {
-                            c.merge(*rule);
+                            c.merge(rule);
                         }
                     }
                 }
@@ -278,6 +315,20 @@ impl Styles {
             }
             if let Some(inline) = n.attr("style") {
                 c.parse(inline, u32::MAX, order + 1);
+            }
+            if c.geometry.len() > property_budget {
+                c.geometry.clear();
+            }
+            property_budget -= c.geometry.len();
+            if result.1.len() < 4097
+                && (!c.geometry.is_empty()
+                    || matches!(c.display, Some((_, Display::Flex | Display::Grid))))
+            {
+                c.geometry.sort_by_key(|d| d.0);
+                result.1.insert(
+                    n.id(),
+                    c.geometry.into_iter().map(|(_, k, v)| (k, v)).collect(),
+                );
             }
             if c.background.is_some()
                 || c.size.is_some()

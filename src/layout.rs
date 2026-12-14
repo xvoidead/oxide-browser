@@ -34,10 +34,24 @@ pub struct Fragment<'a> {
     pub height: u32,
 }
 
+#[derive(Debug)]
+pub struct PaintedBox {
+    pub node: crate::dom::NodeId,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub border: [u32; 4],
+    pub border_color: [u8; 3],
+    pub background: Option<[u8; 3]>,
+}
+
 pub struct Layout<'a> {
-    width: u32,
-    height: u32,
-    fragments: Vec<Fragment<'a>>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) fragments: Vec<Fragment<'a>>,
+    pub boxes: Vec<PaintedBox>,
+    pub(crate) pictures: std::collections::HashMap<(u32, u32), crate::dom::NodeId>,
     pub(crate) backgrounds: Vec<Background>,
 }
 
@@ -74,6 +88,8 @@ impl<'a> Flow<'a> {
                 width,
                 height: 0,
                 fragments: Vec::new(),
+                boxes: Vec::new(),
+                pictures: Default::default(),
                 backgrounds: Vec::new(),
             },
             end: None,
@@ -235,14 +251,52 @@ impl<'a> Viewport<'_, 'a> {
         self.top
     }
 
+    pub fn paint_boxes(&self, mut fill: impl FnMut(u32, u32, u32, u32, [u8; 3])) {
+        for b in &self.layout.boxes {
+            let x = i64::from(b.x);
+            let y = i64::from(b.y) - i64::from(self.top);
+            let w = i64::from(b.width);
+            let h = i64::from(b.height);
+            let mut draw = |left: i64, top: i64, right: i64, bottom: i64, color| {
+                let x0 = left.max(0);
+                let y0 = top.max(0);
+                let x1 = right.min(self.layout.width.into());
+                let y1 = bottom.min(self.height.into());
+                if x1 > x0 && y1 > y0 {
+                    fill(
+                        x0 as u32,
+                        y0 as u32,
+                        (x1 - x0) as u32,
+                        (y1 - y0) as u32,
+                        color,
+                    )
+                }
+            };
+            if let Some(color) = b.background {
+                draw(x, y, x + w, y + h, color)
+            }
+            let [t, r, d, l] = b.border.map(i64::from);
+            draw(x, y, x + w, y + t, b.border_color);
+            draw(x, y + h - d, x + w, y + h, b.border_color);
+            draw(x, y, x + l, y + h, b.border_color);
+            draw(x + w - r, y, x + w, y + h, b.border_color);
+        }
+    }
+
     /// Document coordinates. Subtract scroll_offset from y and clip when painting.
     pub fn visible(&self) -> impl Iterator<Item = &Fragment<'a>> {
         let bottom = self.top.saturating_add(self.height);
         let all = &self.layout.fragments;
-        let first = all.partition_point(|f| f.y + f.height <= self.top);
+        let ordered = self.layout.boxes.is_empty();
+        let first = if ordered {
+            all.partition_point(|f| f.y + f.height <= self.top)
+        } else {
+            0
+        };
         all[first..]
             .iter()
-            .take_while(move |f| f.y < bottom)
+            .take_while(move |f| !ordered || f.y < bottom)
+            .filter(move |f| ordered || (f.y < bottom && f.y + f.height > self.top))
             .filter(|f| self.height > 0 && f.width > 0 && f.x < self.layout.width)
     }
 

@@ -18,6 +18,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "g
 rustybuzz = "0.20"
 self_cell = "1"
 softbuffer = "0.4"
+taffy = { version = "0.9", default-features = false, features = ["std", "taffy_tree", "block_layout", "flexbox", "grid"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "io-util"] }
 url = "2"

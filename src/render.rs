@@ -57,6 +57,16 @@ impl<'a> Page<'a> {
             .enumerate()
             .map(|(i, l)| (l.element.id(), i))
             .collect();
+        if let Some(layout) = crate::boxes::layout(doc, width, &ids, &mut measure, &mut image_size)
+        {
+            let focus = Focus::new(&layout, &links);
+            return Ok(Self {
+                layout,
+                focus,
+                links,
+                images: HashMap::new(),
+            });
+        }
         let mut flow = Flow::new(width, 8, 24);
         let mut images = HashMap::new();
         let mut space = measure(" ", 20);
@@ -214,6 +224,13 @@ impl<'a> Page<'a> {
         })
     }
 
+    pub fn image_at(&self, x: u32, y: u32) -> Option<&NodeId> {
+        self.layout
+            .pictures
+            .get(&(x, y))
+            .or_else(|| self.images.get(&y))
+    }
+
     pub fn link_at(&self, height: u32, scroll: u32, x: u32, y: u32) -> Option<&Link<'a>> {
         let id = self.layout.viewport(height, scroll).link_at(x, y)?;
         self.links.get(id)
@@ -309,6 +326,12 @@ impl<'a> Renderer<'a> {
                     .fill(area.color);
             }
         }
+        view.paint_boxes(|x, y, w, h, color| {
+            for row in y..y + h {
+                let start = (row * self.width + x) as usize;
+                rgb.as_chunks_mut::<3>().0[start..start + w as usize].fill(color);
+            }
+        });
         for f in view.visible() {
             let focused = f.link.is_some() && f.link == self.page.focus.id();
             if let Some(fill) = if focused {
@@ -324,7 +347,7 @@ impl<'a> Renderer<'a> {
                     rgb.as_chunks_mut::<3>().0[start..end].fill(fill);
                 }
             }
-            if self.page.images.contains_key(&f.y) {
+            if self.page.image_at(f.x, f.y).is_some() {
                 continue;
             }
             let color = f.color.unwrap_or(if f.link.is_some() {

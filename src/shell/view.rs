@@ -281,8 +281,7 @@ pub fn page(ui: &mut Ui, profile: &mut Profile) {
             for f in view.visible() {
                 let pos = rect.min + vec2(f.x as f32, f.y as f32 - tab.scroll as f32);
                 if let Some(texture) = page
-                    .images
-                    .get(&f.y)
+                    .image_at(f.x, f.y)
                     .and_then(|id| tab.pictures.textures.get(id))
                 {
                     p.image(

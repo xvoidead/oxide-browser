@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Oxide · Демонстрация CSS</title>
+<style>
+body { background:#171819; color:#f1f2f3; padding:24px; }
+header, footer { display:flex; justify-content:space-between; align-items:center; }
+header { padding-bottom:18px; border-bottom:1px solid #444649; }
+main { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; margin:20px 0; }
+article { padding:18px; background:#282a2c; border:1px solid #383a3c; }
+#wide { grid-column:span 2; background:#70381f; }
+#tools { display:flex; gap:10px; flex-wrap:wrap; grid-column:span 3; }
+.tag { background:#414345; padding:4px 10px; }
+.accent { color:#ffa36b; }
+footer { color:#bec1c5; }
+</style>
+<header><span>Oxide</span><span class="accent">Демонстрация CSS</span></header>
+<main>
+  <article id="wide">Сетка из трёх колонок. Этот блок занимает две.</article>
+  <article>Третья колонка</article>
+  <article id="tools"><span class="tag">Flexbox</span><span class="tag">Grid</span><span class="tag">Блоки</span></article>
+</main>
+<footer><span>Локальная страница</span><span>Rust</span></footer>
+</html>
