@@ -109,3 +109,44 @@ fn template_content_has_a_separate_root() {
     assert_eq!(fragment.text().collect::<String>(), "Hidden");
     assert_eq!(doc.dom().root().text().collect::<String>(), "Visible");
 }
+
+#[test]
+fn noscript_links_and_duplicate_ids_follow_document_order() {
+    let doc = parse(
+        "<template><p id=x>Hidden</template><body><noscript><a id=x href='ok'>Go</a></noscript><p id=x>Last",
+    );
+    let first = doc.dom().get_element_by_id("x").unwrap();
+    assert_eq!(first.id(), doc.links().next().unwrap().element.id());
+    assert_eq!(first.text().next(), Some("Go"));
+    assert!(doc.dom().get_element_by_id("").is_none());
+    assert_eq!(
+        doc.dom().body().unwrap().text().collect::<String>(),
+        "GoLast"
+    );
+}
+
+#[test]
+fn explicit_resolution_reports_invalid_references() {
+    let doc = parse("<base href='https://cdn.test/assets/'>");
+    assert_eq!(
+        doc.resolve_url("icon.png").unwrap().as_str(),
+        "https://cdn.test/assets/icon.png"
+    );
+    assert_eq!(
+        doc.resolve_url("data:,x"),
+        Err(NavigationError::UnsupportedScheme)
+    );
+    assert!(matches!(
+        doc.resolve_url("http://["),
+        Err(NavigationError::InvalidUrl(_))
+    ));
+}
+
+#[test]
+fn empty_document_still_has_an_html_body() {
+    let doc = parse("");
+    assert_eq!(doc.title(), "");
+    assert_eq!(doc.base_url(), doc.url());
+    assert_eq!(doc.links().count(), 0);
+    assert_eq!(doc.dom().body().unwrap().children().count(), 0);
+}
