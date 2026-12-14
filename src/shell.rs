@@ -1,4 +1,5 @@
 mod art;
+mod forms;
 mod model;
 mod session;
 #[cfg(test)]
@@ -487,6 +488,13 @@ impl Browser {
             .frame(Frame::NONE.fill(INK))
             .show_inside(root, |ui| {
                 if profile.tab().doc.is_some() {
+                    let result = profile.current().forms.show(ui);
+                    if let Some(url) = result.target {
+                        profile.go(Action::Open(url.as_str()));
+                    }
+                    if result.active {
+                        self.focus = 0;
+                    }
                     view::page(ui, profile, &mut self.focus);
                 } else {
                     ui.push_id(self.generation, |ui| {

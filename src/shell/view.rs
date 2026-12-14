@@ -134,7 +134,7 @@ pub fn home(ui: &mut Ui, profile: &mut Profile, query: &mut String) {
 }
 
 pub fn page(ui: &mut Ui, profile: &mut Profile, focus: &mut i32) {
-    let rect = ui.max_rect();
+    let rect = ui.available_rect_before_wrap();
     let p = ui.painter().with_clip_rect(rect);
     p.rect_filled(rect, 0, Color32::WHITE);
     let tab = profile.current();
@@ -154,7 +154,11 @@ pub fn page(ui: &mut Ui, profile: &mut Profile, focus: &mut i32) {
     };
     let (wheel, key, enter, esc) = ui.input(|i| {
         (
-            i.smooth_scroll_delta.y,
+            if i.pointer.hover_pos().is_some_and(|p| rect.contains(p)) {
+                i.smooth_scroll_delta.y
+            } else {
+                0.
+            },
             (i.key_pressed(Key::Tab) && !i.modifiers.command).then_some(i.modifiers.shift),
             i.key_pressed(Key::Enter),
             i.key_pressed(Key::Escape),
