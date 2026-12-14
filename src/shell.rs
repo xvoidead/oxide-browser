@@ -1,6 +1,6 @@
 mod art;
 mod forms;
-mod model;
+pub(crate) mod model;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -230,8 +230,23 @@ fn toolbar(
     } else if icon(ui, at(96.), "reload", "Обновить · Ctrl+R", false) {
         profile.go(Action::Reload)
     }
+    #[cfg(windows)]
+    if ui
+        .put(
+            Rect::from_center_size(at(143.).center(), vec2(46., 30.)),
+            Button::new("Web"),
+        )
+        .on_hover_text("Открыть адрес в отдельном окне WebView2 с JavaScript и временным профилем")
+        .clicked()
+        && let Some(url) = model::address(&profile.tab().input)
+    {
+        crate::web::launch(url);
+    }
     let field = Rect::from_min_max(
-        pos2(r.left() + 120., r.top() + 8.),
+        pos2(
+            r.left() + if cfg!(windows) { 172. } else { 120. },
+            r.top() + 8.,
+        ),
         pos2(r.right() - 127., r.bottom() - 8.),
     );
     p.rect_filled(field, 18, INK);

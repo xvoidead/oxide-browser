@@ -28,3 +28,7 @@ winresource = { version = "0.1", default-features = false }
 
 [profile.release]
 strip = true
+
+[target."cfg(windows)".dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58.2", default-features = false }
