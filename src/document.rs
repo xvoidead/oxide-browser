@@ -6,7 +6,8 @@ use crate::{NavigationError, Url, validate};
 pub struct Document {
     dom: Dom,
     title: String,
-    base_url: Url,
+    url: Url,
+    base_override: Option<Url>,
 }
 
 pub struct Link<'a> {
@@ -14,8 +15,8 @@ pub struct Link<'a> {
     pub url: Url,
 }
 
-fn resolve(base: &Url, href: &str) -> Option<Url> {
-    validate(base.join(href).ok()?).ok()
+fn resolve(base: &Url, href: &str) -> Result<Url, NavigationError> {
+    validate(base.join(href).map_err(NavigationError::InvalidUrl)?)
 }
 
 impl Document {
@@ -35,16 +36,16 @@ impl Document {
                     .join(" ")
             })
             .unwrap_or_default();
-        let base_url = dom
+        let base_override = dom
             .elements()
             .filter(|e| e.html_name() == Some("base"))
             .find_map(|e| e.attr("href"))
-            .and_then(|href| resolve(&final_url, href))
-            .unwrap_or(final_url);
+            .and_then(|href| resolve(&final_url, href).ok());
         Ok(Self {
             dom,
             title,
-            base_url,
+            url: final_url,
+            base_override,
         })
     }
 
@@ -56,8 +57,17 @@ impl Document {
         &self.title
     }
 
+    /// Address stored in history, unaffected by HTML base elements.
+    pub fn url(&self) -> &Url {
+        &self.url
+    }
+
     pub fn base_url(&self) -> &Url {
-        &self.base_url
+        self.base_override.as_ref().unwrap_or(&self.url)
+    }
+
+    pub fn resolve_url(&self, reference: &str) -> Result<Url, NavigationError> {
+        resolve(self.base_url(), reference)
     }
 
     /// Navigable links in DOM order. Enumerate to assign per-document IDs.
@@ -66,7 +76,7 @@ impl Document {
             .elements()
             .filter(|e| matches!(e.html_name(), Some("a" | "area")))
             .filter_map(|element| {
-                let url = resolve(&self.base_url, element.attr("href")?)?;
+                let url = self.resolve_url(element.attr("href")?).ok()?;
                 Some(Link { element, url })
             })
     }
