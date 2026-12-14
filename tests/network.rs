@@ -301,3 +301,20 @@ fn busy_and_cancelled_jobs_do_not_affect_other_tabs() {
     assert!(second.current().is_none());
     assert_eq!(server.count(), 1);
 }
+
+#[test]
+fn download_is_bounded_and_never_overwrites_files() {
+    let (server, net, _) = setup();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("result.gif");
+    let url = Url::parse(&server.url("/assets/p.gif")).unwrap();
+    let mut short = net.download(url.clone(), path.clone(), 4);
+    assert_eq!(wait(|| short.poll()), Err(Error::TooLarge));
+    assert!(!path.exists());
+    let mut file = net.download(url.clone(), path.clone(), 1024);
+    assert_eq!(wait(|| file.poll()), Ok(GIF.len() as u64));
+    assert_eq!(std::fs::read(&path).unwrap(), GIF);
+    let mut duplicate = net.download(url, path, 1024);
+    assert_eq!(wait(|| duplicate.poll()), Err(Error::Storage));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
