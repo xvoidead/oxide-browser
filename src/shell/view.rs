@@ -15,120 +15,162 @@ fn text(p: &Painter, c: Pos2, s: &str, size: f32, color: Color32) {
 pub fn home(ui: &mut Ui, profile: &mut Profile, query: &mut String) {
     let r = ui.max_rect();
     let p = ui.painter().clone();
-    sky(&p, r, profile.private);
     let center = r.center().x;
-    let y = r.top() + r.height() * 0.36;
-    logo(&p, pos2(center - 76., y), 30., profile.private);
-    text(&p, pos2(center + 34., y - 2.), "Oxide", 55., TEXT);
-    if profile.private {
-        text(&p, pos2(center, y - 55.), "ПРИВАТНЫЙ РЕЖИМ", 13., LILAC);
-    }
+    let y = r.top() + (r.height() * 0.19).min(202.);
+    let width = (r.width() - 52.).min(852.);
+    logo(&p, pos2(center - 57., y), 21., profile.private);
+    text(&p, pos2(center + 25., y - 2.), "Oxide", 38., TEXT);
     let search = Rect::from_center_size(
-        pos2(center, y + 77.),
-        vec2((r.width() - 80.).min(582.), 54.),
+        pos2(center, y + (r.height() * 0.15).clamp(82., 132.)),
+        vec2(width, 52.),
     );
-    p.rect_filled(
-        search.translate(vec2(0., 6.)),
-        27,
-        Color32::from_black_alpha(30),
-    );
-    p.rect_filled(search, 27, Color32::from_rgb(246, 246, 255));
-    let dark = Color32::from_rgb(35, 38, 61);
-    let glass = search.left_center() + vec2(26., -1.);
-    p.circle_stroke(glass, 6., Stroke::new(1.8f32, dark));
-    p.line_segment(
-        [glass + vec2(4., 4.), glass + vec2(9., 9.)],
-        Stroke::new(1.8f32, dark),
-    );
-    let go = Rect::from_center_size(search.right_center() - vec2(28., 0.), Vec2::splat(38.));
-    let clicked = ui
-        .interact(go, ui.id().with("search"), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand);
-    p.circle_filled(
-        go.center(),
-        19.,
-        if clicked.hovered() {
-            Color32::from_rgb(111, 86, 209)
-        } else {
-            dark
-        },
-    );
-    let c = go.center();
-    let stroke = Stroke::new(1.8f32, TEXT);
-    p.line_segment([c - vec2(8., 0.), c + vec2(8., 0.)], stroke);
-    p.add(Shape::line(
-        vec![c + vec2(1., -7.), c + vec2(8., 0.), c + vec2(1., 7.)],
-        stroke,
-    ));
-    let mut field = search.shrink2(vec2(50., 15.));
-    field.max.x -= 7.;
-    let res = ui.put(
+    p.rect_filled(search, 22, Color32::from_rgb(50, 51, 52));
+    let field = Rect::from_min_size(search.min + vec2(48., 15.), vec2(width - 108., 24.));
+    let response = ui.put(
         field,
         TextEdit::singleline(query)
             .id_salt(("query", profile.active, profile.private))
             .frame(Frame::NONE)
             .char_limit(8192)
             .font(FontId::proportional(17.))
-            .text_color(dark)
+            .text_color(TEXT)
             .hint_text(
-                RichText::new("Поиск или адрес сайта")
+                RichText::new("Поиск в DuckDuckGo или адрес сайта")
                     .size(16.)
-                    .color(Color32::from_rgb(94, 99, 124)),
+                    .color(Color32::from_rgb(169, 171, 174)),
             ),
     );
-    if clicked.clicked() || res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+    p.rect_stroke(
+        search,
+        22,
+        Stroke::new(
+            1.0f32,
+            if response.has_focus() {
+                Color32::from_gray(102)
+            } else {
+                Color32::from_gray(61)
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    let go = Rect::from_center_size(search.right_center() - vec2(27., 0.), Vec2::splat(35.));
+    let submit = ui
+        .interact(go, ui.id().with("search"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    p.circle_filled(
+        go.center(),
+        17.,
+        if submit.hovered() {
+            Color32::from_rgb(238, 107, 39)
+        } else {
+            ACCENT
+        },
+    );
+    glyph(&p, go.center(), "up", TEXT);
+    glyph(&p, search.left_center() + vec2(25., 0.), "search", LABEL);
+    if (submit.clicked() || response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+        && !query.trim().is_empty()
+    {
         profile.current().input = std::mem::take(query);
         profile.submit();
     }
-    let shortcuts = [
-        ("G", "GitHub", "https://github.com/"),
-        ("W", "Википедия", "https://ru.wikipedia.org/"),
-        ("R", "Rust", "https://www.rust-lang.org/"),
-        ("M", "MDN", "https://developer.mozilla.org/"),
+    let links = [
+        ("GitHub", "GH", "https://github.com/", TEXT),
+        ("Википедия", "W", "https://ru.wikipedia.org/", LABEL),
+        (
+            "Rust",
+            "R",
+            "https://www.rust-lang.org/",
+            Color32::from_rgb(245, 148, 91),
+        ),
+        (
+            "MDN",
+            "M",
+            "https://developer.mozilla.org/",
+            Color32::from_rgb(111, 182, 255),
+        ),
+        (
+            "YouTube",
+            "▶",
+            "https://www.youtube.com/",
+            Color32::from_rgb(255, 87, 87),
+        ),
+        (
+            "Reddit",
+            "r/",
+            "https://www.reddit.com/",
+            Color32::from_rgb(255, 119, 72),
+        ),
+        (
+            "Telegram",
+            "TG",
+            "https://web.telegram.org/",
+            Color32::from_rgb(89, 190, 249),
+        ),
+        (
+            "Habr",
+            "H",
+            "https://habr.com/",
+            Color32::from_rgb(138, 208, 223),
+        ),
     ];
-    let colors = [
-        TEXT,
-        Color32::from_rgb(159, 216, 255),
-        Color32::from_rgb(255, 176, 145),
-        LILAC,
-    ];
-    for (i, (letter, label, url)) in shortcuts.into_iter().enumerate() {
+    let columns = if width < 550. { 4 } else { 8 };
+    let size = (width / columns as f32).min(88.);
+    let side = (size - 14.).min(64.);
+    let top = search.bottom() + (r.height() * 0.06).clamp(24., 75.);
+    for (i, (name, monogram, url, tint)) in links.into_iter().enumerate() {
         let c = pos2(
-            center + (i as f32 - 1.5) * (r.width() / 4.2).min(94.),
-            y + 157.,
+            center + ((i % columns) as f32 + 0.5 - columns as f32 / 2.) * size,
+            top + side / 2. + (i / columns) as f32 * (side + 34.),
         );
-        let choice = ui
-            .interact(
-                Rect::from_center_size(c + vec2(0., 10.), vec2(90., 74.)),
-                ui.id().with(i),
-                Sense::click(),
-            )
+        let tile = Rect::from_center_size(c, Vec2::splat(side));
+        let area = Rect::from_min_max(tile.min, tile.max + vec2(0., 24.));
+        let res = ui
+            .interact(area, ui.id().with(i), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
-        let tile = Rect::from_center_size(c, Vec2::splat(46.));
-        p.rect_filled(
-            tile,
-            15,
-            Color32::from_black_alpha(if choice.hovered() { 138 } else { 78 }),
-        );
+        p.rect_filled(tile, 14, if res.hovered() { HOVER } else { SURFACE });
         p.rect_stroke(
             tile,
-            15,
-            Stroke::new(1.0f32, Color32::from_white_alpha(43)),
+            14,
+            Stroke::new(1.0f32, Color32::from_white_alpha(15)),
             StrokeKind::Inside,
         );
-        text(&p, c, letter, 22., colors[i]);
-        text(&p, c + vec2(0., 39.), label, 13., TEXT);
-        if choice.clicked() {
+        match name {
+            "Telegram" => {
+                p.circle_filled(c, 17., tint);
+                for offsets in [
+                    [(-11., 0.), (10., -9.), (-5., 3.)],
+                    [(-4., 4.), (10., -9.), (6., 10.)],
+                ] {
+                    p.add(Shape::convex_polygon(
+                        offsets.map(|(x, y)| c + vec2(x, y)).to_vec(),
+                        Color32::WHITE,
+                        Stroke::NONE,
+                    ));
+                }
+            }
+            "YouTube" => {
+                p.rect_filled(
+                    Rect::from_center_size(c, vec2(38., 26.)),
+                    7,
+                    Color32::from_rgb(240, 26, 54),
+                );
+                text(&p, c, monogram, 16., TEXT);
+            }
+            _ => text(&p, c, monogram, 23., tint),
+        }
+        text(&p, tile.center_bottom() + vec2(0., 16.), name, 12., LABEL);
+        if res.clicked() {
             profile.go(Action::Open(url));
         }
     }
     if profile.private {
         text(
             &p,
-            pos2(center, r.bottom() - 28.),
-            "Вкладки и закладки исчезнут при выходе. Скачанные файлы останутся.",
-            13.,
-            TEXT,
+            pos2(center, r.bottom() - 24.),
+            "Приватный режим",
+            14.,
+            MUTED,
         );
     }
 }

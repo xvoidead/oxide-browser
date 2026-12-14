@@ -104,6 +104,8 @@ fn app() -> Browser {
         errors: mpsc::channel().1,
         notice: None,
         generation: 0,
+        menu: menu::Menu::default(),
+        hide_marks: false,
     }
 }
 
@@ -111,6 +113,7 @@ fn app() -> Browser {
 fn keyboard_switches_tabs_and_discards_private_session() {
     let mut browser = app();
     let ctx = Context::default();
+    theme(&ctx);
     let press = |browser: &mut Browser, key, shift| {
         let modifiers = Modifiers {
             command: true,
@@ -134,6 +137,10 @@ fn keyboard_switches_tabs_and_discards_private_session() {
         }
         let _ = ctx.run_ui(input, |ui| browser.draw(ui));
     };
+    press(&mut browser, Key::B, false);
+    assert!(browser.hide_marks);
+    press(&mut browser, Key::B, false);
+    assert!(!browser.hide_marks);
     press(&mut browser, Key::T, false);
     assert_eq!(browser.normal.active, 1);
     press(&mut browser, Key::Tab, true);
@@ -169,23 +176,116 @@ fn paint(
     );
 }
 
+fn preview(name: &str, pixels: &[[u8; 4]]) {
+    if std::env::var_os("OXIDE_PREVIEW").is_none() {
+        return;
+    }
+    let output = std::fs::File::create(format!("target/oxide-{name}.png")).unwrap();
+    let mut png = png::Encoder::new(output, 1120, 740);
+    png.set_color(png::ColorType::Rgba);
+    png.write_header()
+        .unwrap()
+        .write_image_data(pixels.as_flattened())
+        .unwrap();
+}
+
+#[test]
+fn profile_menu_opens_help_and_closes_outside() {
+    let mut browser = app();
+    let ctx = Context::default();
+    theme(&ctx);
+    let frame = |browser: &mut Browser, events: Vec<Event>| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1120., 740.))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| browser.draw(ui));
+    };
+    let click = |browser: &mut Browser, pos| {
+        frame(browser, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                browser,
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+    };
+    frame(&mut browser, vec![]);
+    click(&mut browser, pos2(1096., 65.));
+    assert!(browser.menu.menu);
+    frame(&mut browser, vec![]);
+    frame(&mut browser, vec![Event::PointerMoved(pos2(950., 291.))]);
+    assert!(browser.menu.help);
+    click(&mut browser, pos2(330., 150.));
+    assert!(!browser.menu.menu && !browser.menu.help);
+    click(&mut browser, pos2(243., 24.));
+    assert_eq!(browser.normal.tabs.len(), 2);
+    click(&mut browser, pos2(207., 23.));
+    assert_eq!(browser.normal.tabs.len(), 1);
+}
+
+#[test]
+fn narrow_window_keeps_navigation_above_drawers() {
+    let mut browser = app();
+    let ctx = Context::default();
+    theme(&ctx);
+    let mut raster = EguiSoftwareRender::new(ColorFieldOrder::Rgba).with_caching(false);
+    let mut pixels = vec![[0; 4]; 680 * 540];
+    for drawer in [Some(Drawer::Downloads), Some(Drawer::Marks), None] {
+        browser.drawer = drawer;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(680., 540.))),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| browser.draw(ui));
+        let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+        raster.render(
+            &mut BufferMutRef::new(&mut pixels, 680, 540),
+            &jobs,
+            &output.textures_delta,
+            output.pixels_per_point,
+        );
+        assert_eq!(pixels[680 * 99 + 400], BAR.to_array());
+        assert_eq!(
+            pixels[680 * 465 + 650],
+            if drawer.is_some() { SURFACE } else { BAR }.to_array()
+        );
+    }
+}
+
+#[test]
+fn menu_renders_over_home() {
+    let mut browser = app();
+    let ctx = Context::default();
+    theme(&ctx);
+    let mut raster = EguiSoftwareRender::new(ColorFieldOrder::Rgba).with_caching(false);
+    let mut pixels = vec![[0; 4]; 1120 * 740];
+    browser.menu.menu = true;
+    browser.menu.help = true;
+    for _ in 0..3 {
+        paint(&mut browser, &ctx, &mut raster, &mut pixels);
+    }
+    assert_eq!(pixels[1120 * 135 + 1080], SURFACE.to_array());
+    assert_eq!(pixels[1120 * 110 + 788], SURFACE.to_array());
+    preview("menu", &pixels);
+}
+
 #[test]
 fn render_shell_and_bound_inactive_documents() {
     let mut browser = app();
     let ctx = Context::default();
+    theme(&ctx);
     let mut raster = EguiSoftwareRender::new(ColorFieldOrder::Rgba).with_caching(false);
     let mut pixels = vec![[0; 4]; 1120 * 740];
     paint(&mut browser, &ctx, &mut raster, &mut pixels);
-    assert_ne!(pixels[1120 * 130 + 200], pixels[1120 * 530 + 200]);
-    if std::env::var_os("OXIDE_PREVIEW").is_some() {
-        let output = std::fs::File::create("target/oxide-home.png").unwrap();
-        let mut png = png::Encoder::new(output, 1120, 740);
-        png.set_color(png::ColorType::Rgba);
-        png.write_header()
-            .unwrap()
-            .write_image_data(pixels.as_flattened())
-            .unwrap();
-    }
+    assert_ne!(pixels[1120 * 130 + 200], pixels[1120 * 330 + 500]);
+    preview("home", &pixels);
     for i in 1..=10 {
         if i > 1 {
             browser.normal.add();
@@ -208,4 +308,54 @@ fn render_shell_and_bound_inactive_documents() {
     }
     assert_eq!(browser.normal.tabs.iter().filter(|t| t.sleeping).count(), 8);
     assert_eq!(browser.normal.tabs[0].nav.current().unwrap().path(), "/1");
+}
+
+#[test]
+fn window_buttons_and_edges_follow_window_state() {
+    use ViewportCommand::*;
+    let mut browser = app();
+    let ctx = Context::default();
+    let mut frame = |max, events| {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1120., 740.))),
+            events,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .maximized = Some(max);
+        let output = ctx.run_ui(input, |ui| browser.draw(ui));
+        output.viewport_output[&ViewportId::ROOT].commands.clone()
+    };
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(false, vec![]);
+    for (x, max, expected) in [
+        (1005., false, Minimized(true)),
+        (1051., false, Maximized(true)),
+        (1051., true, Maximized(false)),
+        (1097., false, Close),
+    ] {
+        let p = pos2(x, 26.);
+        frame(max, vec![Event::PointerMoved(p), button(p, true)]);
+        assert!(frame(max, vec![button(p, false)]).contains(&expected));
+    }
+    let p = pos2(1119., 739.);
+    for max in [true, false] {
+        let commands = frame(max, vec![Event::PointerMoved(p), button(p, true)]);
+        assert_eq!(
+            commands.contains(&BeginResize(egui::viewport::ResizeDirection::SouthEast)),
+            !max
+        );
+        frame(max, vec![button(p, false)]);
+    }
+    let p = pos2(940., 26.);
+    frame(false, vec![Event::PointerMoved(p), button(p, true)]);
+    assert!(frame(false, vec![Event::PointerMoved(pos2(960., 26.))]).contains(&StartDrag));
 }

@@ -1,10 +1,12 @@
 mod art;
 mod forms;
+mod menu;
 pub(crate) mod model;
 mod session;
 #[cfg(test)]
 mod tests;
 mod view;
+mod window;
 
 use art::*;
 use egui_winit::egui::*;
@@ -30,6 +32,8 @@ struct Browser {
     errors: mpsc::Receiver<()>,
     notice: Option<&'static str>,
     generation: u64,
+    menu: menu::Menu,
+    hide_marks: bool,
 }
 
 pub fn run() -> Result<(), String> {
@@ -70,27 +74,28 @@ pub fn run() -> Result<(), String> {
         errors,
         notice,
         generation: 0,
+        menu: menu::Menu::default(),
+        hide_marks: false,
     };
-    let mut opts = egui_software_backend::SoftwareBackendAppConfiguration::new().viewport_builder(
-        ViewportBuilder::default()
-            .with_title("Oxide")
-            .with_inner_size([1120., 740.])
-            .with_min_inner_size([680., 540.])
-            .with_icon(window_icon()),
-    );
-    opts.caching = false;
-    let mut app = Some(app);
-    let result = egui_software_backend::run_app_with_software_backend(opts, move |ctx| {
-        let mut visuals = Visuals::dark();
-        visuals.override_text_color = Some(TEXT);
-        visuals.selection.bg_fill = Color32::from_rgb(93, 78, 160);
-        visuals.window_fill = BAR;
-        ctx.set_visuals(visuals);
-        app.take().expect("single window")
-    });
+    let result = window::run(app);
     let _ = writer.join();
-    result.map_err(|e| format!("{e:?}"))
+    result
 }
+
+fn theme(ctx: &Context) {
+    let mut visuals = Visuals::dark();
+    visuals.override_text_color = Some(TEXT);
+    visuals.weak_text_color = Some(MUTED);
+    visuals.selection.bg_fill = Color32::from_rgb(130, 62, 33);
+    visuals.window_fill = SURFACE;
+    visuals.panel_fill = BAR;
+    visuals.widgets.inactive.bg_fill = LINE;
+    visuals.widgets.hovered.bg_fill = HOVER;
+    visuals.widgets.active.bg_fill = ACCENT;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0f32, LINE);
+    ctx.set_visuals(visuals);
+}
+
 fn window_icon() -> IconData {
     IconData {
         rgba: BRAND.to_vec(),
@@ -102,13 +107,13 @@ fn tabs(ui: &mut Ui, profile: &mut Profile) -> bool {
     let r = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(r, 0, INK);
-    logo(&p, r.left_center() + vec2(23., 0.), 13., profile.private);
-    let width = ((r.width() - 110.) / profile.tabs.len() as f32).clamp(104., 209.);
-    let count = ((r.width() - 100.) / width).floor() as usize;
+    let available = (r.width() - 252.).max(96.);
+    let width = (available / profile.tabs.len() as f32).clamp(96., 218.);
+    let count = (available / width).floor().max(1.) as usize;
     let start = (profile.active + 1).saturating_sub(count);
     let mut change = None;
     let mut close = None;
-    let mut x = r.left() + 47.;
+    let mut x = r.left() + 8.;
     for (i, t) in profile.tabs.iter().enumerate().skip(start).take(count) {
         let area = Rect::from_min_size(pos2(x, r.top() + 6.), vec2(width - 3., 34.));
         let response = ui.interact(area, ui.id().with(("tab", i)), Sense::click());
@@ -121,38 +126,27 @@ fn tabs(ui: &mut Ui, profile: &mut Profile) -> bool {
         if profile.active == i || response.hovered() {
             p.rect_filled(
                 area,
-                CornerRadius {
-                    nw: 10,
-                    ne: 10,
-                    sw: 0,
-                    se: 0,
-                },
+                10,
                 if profile.active == i {
-                    BAR
+                    SURFACE
                 } else {
                     Color32::from_white_alpha(12)
                 },
             );
         }
         let c = area.left_center();
-        let col = if profile.private {
-            Color32::from_rgb(238, 143, 249)
-        } else {
-            LILAC
-        };
+        let site = c + vec2(17., 0.);
         if t.load.is_some() {
-            p.circle_filled(c + vec2(15., 0.), 4., col);
+            p.circle_filled(site, 4., ACCENT);
+        } else if t.nav.current().is_some() {
+            glyph(&p, site, "globe", MUTED);
         } else {
-            p.circle_stroke(
-                c + vec2(15., 0.),
-                4.,
-                Stroke::new(1.6f32, if t.sleeping { MUTED } else { col }),
-            );
+            logo(&p, site, 9., profile.private);
         }
         let mut clip = area;
         clip.max.x -= 28.;
         p.with_clip_rect(clip).text(
-            c + vec2(27., 0.),
+            c + vec2(33., 0.),
             Align2::LEFT_CENTER,
             t.label(),
             FontId::proportional(14.),
@@ -185,23 +179,83 @@ fn tabs(ui: &mut Ui, profile: &mut Profile) -> bool {
     } else if let Some(i) = change {
         profile.select(i)
     }
-    if profile.tabs.len() > count {
+    let overflow = profile.tabs.len() > count;
+    if overflow {
         let n = profile.tabs.len();
-        let area = Rect::from_min_size(pos2(r.right() - 51., r.top() + 7.), vec2(47., 28.));
+        let area = Rect::from_min_size(pos2(x + 35., r.top() + 7.), vec2(47., 28.));
         if ui
             .put(area, Button::new(format!("{}/{n}", profile.active + 1)))
             .on_hover_text("Следующая вкладка · Ctrl+Tab")
             .clicked()
         {
-            profile.select((profile.active + 1) % n);
+            let next = (profile.active + 1) % n;
+            change = Some(next);
+            profile.select(next);
         }
     }
+    window::controls(ui, r, x + if overflow { 84. } else { 34. });
     add || close.is_some() || change.is_some()
+}
+
+fn bookmarks(ui: &mut Ui, profile: &mut Profile, drawer: &mut Option<Drawer>) {
+    let r = ui.max_rect();
+    let mut x = r.left() + 8.;
+    let p = ui.painter().clone();
+    let mut open = None;
+    for (i, url) in profile.marks.iter().enumerate() {
+        let name = url.host_str().unwrap_or_default();
+        let title = p.layout_no_wrap(name.into(), FontId::proportional(13.), LABEL);
+        let width = (title.size().x + 36.).min(172.);
+        if x + width > r.right() - 38. {
+            break;
+        }
+        let area = Rect::from_min_size(pos2(x, r.top()), vec2(width, 26.));
+        let res = ui
+            .interact(area, ui.id().with(i), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if res.hovered() {
+            p.rect_filled(area, 7, SURFACE);
+        }
+        glyph(&p, area.left_center() + vec2(13., 0.), "globe", MUTED);
+        p.with_clip_rect(area)
+            .galley(area.min + vec2(27., 5.), title, LABEL);
+        if res.clicked() {
+            open = Some(url.clone());
+        }
+        x += width + 3.;
+    }
+    if let Some(url) = open {
+        profile.go(Action::Open(url.as_str()));
+    }
+    let area = Rect::from_min_size(
+        pos2(x, r.top()),
+        vec2(if profile.marks.is_empty() { 140. } else { 30. }, 26.),
+    );
+    let res = ui
+        .interact(area, ui.id().with("all"), Sense::click())
+        .on_hover_text("Все закладки");
+    if res.hovered() {
+        p.rect_filled(area, 7, SURFACE);
+    }
+    glyph(&p, area.left_center() + vec2(13., 0.), "marks", LABEL);
+    if profile.marks.is_empty() {
+        p.text(
+            area.left_center() + vec2(28., 0.),
+            Align2::LEFT_CENTER,
+            "Все закладки",
+            FontId::proportional(13.),
+            LABEL,
+        );
+    }
+    if res.clicked() {
+        *drawer = (*drawer != Some(Drawer::Marks)).then_some(Drawer::Marks);
+    }
 }
 
 fn toolbar(
     ui: &mut Ui,
     profile: &mut Profile,
+    menu: &mut menu::Menu,
     drawer: &mut Option<Drawer>,
     file: &mut String,
 ) -> bool {
@@ -244,21 +298,27 @@ fn toolbar(
     }
     let field = Rect::from_min_max(
         pos2(
-            r.left() + if cfg!(windows) { 172. } else { 120. },
-            r.top() + 8.,
+            r.left() + (r.width() * 0.10).max(if cfg!(windows) { 174. } else { 120. }),
+            r.top() + 4.,
         ),
-        pos2(r.right() - 127., r.bottom() - 8.),
+        pos2(r.right() - (r.width() * 0.10).max(120.), r.bottom() - 4.),
     );
-    p.rect_filled(field, 18, INK);
+    p.rect_filled(field, 11, Color32::from_rgb(36, 37, 38));
     let bookmarked = profile
         .tab()
         .nav
         .current()
         .is_some_and(|url| profile.marks.contains(url));
-    if icon(ui, at(-149.), "mark", "Закладка · Ctrl+D", bookmarked) {
+    if icon(
+        ui,
+        at(field.right() - r.left() - 22.),
+        "mark",
+        "Закладка · Ctrl+D",
+        bookmarked,
+    ) {
         profile.bookmark();
     }
-    let mut input = field.shrink2(vec2(17., 8.));
+    let mut input = field.shrink2(vec2(17., 6.));
     input.max.x -= 28.;
     let res = ui.put(
         input,
@@ -285,34 +345,26 @@ fn toolbar(
         }
     }
     if res.has_focus() {
-        p.rect_stroke(field, 18, Stroke::new(1.2f32, LILAC), StrokeKind::Inside);
+        p.rect_stroke(field, 11, Stroke::new(1.2f32, ACCENT), StrokeKind::Inside);
     }
     if res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
         profile.submit();
     }
-    for (x, id, label, kind) in [
-        (-98., "marks", "Закладки", Drawer::Marks),
-        (-62., "files", "Загрузки", Drawer::Downloads),
-    ] {
-        let active = *drawer == Some(kind);
-        if icon(ui, at(x), id, label, active) {
-            *drawer = (!active).then_some(kind);
-            if kind == Drawer::Downloads {
-                file.clone_from(&profile.tab().input);
-            }
-        }
-    }
-    icon(
+    if icon(
         ui,
-        at(-24.),
-        "private",
-        if profile.private {
-            "Завершить приватную сессию"
-        } else {
-            "Приватный профиль"
-        },
-        profile.private,
-    )
+        at(-96.),
+        "files",
+        "Загрузки",
+        *drawer == Some(Drawer::Downloads),
+    ) {
+        *drawer = (*drawer != Some(Drawer::Downloads)).then_some(Drawer::Downloads);
+        file.clone_from(&profile.tab().input);
+    }
+    if icon(ui, at(-24.), "menu", "Меню", menu.menu) {
+        menu.menu = !menu.menu;
+        menu.help = false;
+    }
+    icon(ui, at(-60.), "private", "Приватный режим", profile.private)
 }
 
 fn drawer_view(
@@ -369,7 +421,7 @@ fn drawer_view(
                     .desired_width(270.),
             );
             if profile.private {
-                ui.colored_label(LILAC, "Файл останется на диске.");
+                ui.colored_label(ACCENT, "Файл останется на диске.");
             }
             let url = Url::parse(file.trim()).ok().filter(model::allowed);
             if ui
@@ -395,12 +447,6 @@ fn drawer_view(
                 }
             });
         }
-    }
-}
-
-impl egui_software_backend::App for Browser {
-    fn ui(&mut self, root: &mut Ui, _: &mut egui_software_backend::SoftwareBackend) {
-        self.draw(root);
     }
 }
 
@@ -449,24 +495,55 @@ impl Browser {
             profile.go(Action::Forward)
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            profile.current().stop();
-            self.drawer = None;
+            if self.menu.menu {
+                self.menu.close();
+            } else if self.drawer.is_some() {
+                self.drawer = None
+            } else {
+                profile.current().stop();
+            }
             self.notice = None;
         }
-        let top = |id, height| Panel::top(id).exact_size(height).frame(Frame::NONE);
-        top("tabs", 40.).show_inside(root, |ui| changed |= tabs(ui, profile));
+        if shortcut(Key::B) {
+            self.hide_marks = !self.hide_marks;
+        }
+        Panel::top("tabs")
+            .exact_size(44.)
+            .frame(Frame::NONE)
+            .show_inside(root, |ui| {
+                changed |= tabs(ui, profile);
+            });
         if changed {
             self.query.clear();
             self.focus = 0;
             self.generation += 1;
         }
         let mut toggle = false;
-        top("toolbar", 52.).show_inside(root, |ui| {
-            ui.push_id(self.generation, |ui| {
-                toggle = toolbar(ui, profile, &mut self.drawer, &mut self.download_url);
+        Panel::top("toolbar")
+            .exact_size(42.)
+            .frame(Frame::NONE)
+            .show_inside(root, |ui| {
+                ui.push_id(self.generation, |ui| {
+                    toggle = toolbar(
+                        ui,
+                        profile,
+                        &mut self.menu,
+                        &mut self.drawer,
+                        &mut self.download_url,
+                    );
+                });
             });
-        });
+        if !self.hide_marks {
+            Panel::top("marks")
+                .exact_size(30.)
+                .frame(Frame::NONE.fill(BAR))
+                .show_inside(root, |ui| bookmarks(ui, profile, &mut self.drawer));
+        }
+        toggle |= self
+            .menu
+            .popup(ctx, profile, &mut self.drawer, &mut self.download_url);
         if toggle || shortcut(Key::N) && ctx.input(|i| i.modifiers.shift) {
+            self.menu.close();
             if self.private.is_some() {
                 self.private = None;
             } else {
@@ -487,6 +564,7 @@ impl Browser {
         if let Some(drawer) = self.drawer {
             Panel::right("drawer")
                 .exact_size(290.)
+                .frame(Frame::NONE.fill(SURFACE).inner_margin(12).corner_radius(18))
                 .resizable(false)
                 .show_inside(root, |ui| {
                     ui.push_id(self.generation, |ui| {
@@ -500,7 +578,7 @@ impl Browser {
             });
         }
         CentralPanel::default()
-            .frame(Frame::NONE.fill(INK))
+            .frame(Frame::NONE.fill(BAR))
             .show_inside(root, |ui| {
                 if profile.tab().doc.is_some() {
                     let result = profile.current().forms.show(ui);
@@ -522,6 +600,7 @@ impl Browser {
         {
             ctx.request_repaint_after(Duration::from_millis(32));
         }
+        window::edges(ctx);
         if self.normal.dirty {
             self.normal.dirty = false;
             if let Some(data) = session::snapshot(&self.normal) {
