@@ -83,7 +83,29 @@ pub fn run() -> Result<(), String> {
     result
 }
 
+#[cfg(windows)]
+fn system_font() -> Option<Vec<u8>> {
+    let root = PathBuf::from(std::env::var_os("SystemRoot")?);
+    let bytes = std::fs::read(root.join("Fonts/segoeui.ttf")).ok()?;
+    ab_glyph::FontRef::try_from_slice(&bytes).ok()?;
+    Some(bytes)
+}
+
 fn theme(ctx: &Context) {
+    #[cfg(windows)]
+    if let Some(bytes) = system_font() {
+        let mut fonts = FontDefinitions::default();
+        let name = "Segoe UI".to_owned();
+        fonts
+            .font_data
+            .insert(name.clone(), FontData::from_owned(bytes).into());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, name);
+        ctx.set_fonts(fonts);
+    }
     let mut visuals = Visuals::dark();
     visuals.override_text_color = Some(TEXT);
     visuals.weak_text_color = Some(MUTED);
