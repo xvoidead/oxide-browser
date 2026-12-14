@@ -1,5 +1,10 @@
 # Oxide Browser
 
+<p align="center">
+  <img src="assets/branding/iconvariant1.png" width="160" alt="Oxide Browser — вариант 1, шестиугольник">
+  <img src="assets/branding/iconvariant2.png" width="160" alt="Oxide Browser — вариант 2, волна">
+</p>
+
 Ядро настольного браузера на Rust 2024. Сейчас доступны навигация, загрузка по HTTP(S), разбор HTML5, собственный DOM и раскладка текста с программной отрисовкой. Дальнейшие этапы описаны в [PLAN.md](PLAN.md). Правила разработки собраны в [AGENTS.md](AGENTS.md).
 
 ## Сборка и проверка
