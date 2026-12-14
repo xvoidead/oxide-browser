@@ -5,6 +5,8 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Style {
     pub color: Option<[u8; 3]>,
+    pub align: Option<Align>,
+    pub line_height: Option<u16>,
     pub display: Option<Display>,
 }
 
@@ -15,10 +17,20 @@ pub(crate) enum Display {
     Inline,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 type Rank = (bool, u8, usize);
 #[derive(Default, Copy, Clone)]
 struct Cascade {
     color: Option<(Rank, [u8; 3])>,
+    align: Option<(Rank, Align)>,
+    line_height: Option<(Rank, u16)>,
     display: Option<(Rank, Display)>,
 }
 
@@ -60,6 +72,8 @@ impl Cascade {
     fn merge(&mut self, other: Self) {
         choose(&mut self.color, other.color);
         choose(&mut self.display, other.display);
+        choose(&mut self.align, other.align);
+        choose(&mut self.line_height, other.line_height);
     }
     fn parse(&mut self, body: &str, specificity: u8, order: usize) {
         for decl in body.split(';') {
@@ -72,6 +86,24 @@ impl Cascade {
             let rank = (important.is_some(), specificity, order);
             match key.trim().to_ascii_lowercase().as_str() {
                 "color" => choose(&mut self.color, rgb(value).map(|c| (rank, c))),
+                "text-align" => {
+                    let align = match value {
+                        "left" => Align::Left,
+                        "center" => Align::Center,
+                        "right" => Align::Right,
+                        _ => continue,
+                    };
+                    choose(&mut self.align, Some((rank, align)));
+                }
+                "line-height" => {
+                    if let Some(px) = value
+                        .strip_suffix("px")
+                        .and_then(|v| v.parse::<u16>().ok())
+                        .filter(|&v| v > 0)
+                    {
+                        choose(&mut self.line_height, Some((rank, px)));
+                    }
+                }
                 "display" => {
                     let d = match value {
                         "none" => Display::None,
@@ -158,10 +190,16 @@ impl Styles {
             if let Some(inline) = n.attr("style") {
                 c.parse(inline, 4, order + 1);
             }
-            if c.color.is_some() || c.display.is_some() {
+            if c.align.is_some()
+                || c.line_height.is_some()
+                || c.color.is_some()
+                || c.display.is_some()
+            {
                 result.0.insert(
                     n.id(),
                     Style {
+                        align: c.align.map(|v| v.1),
+                        line_height: c.line_height.map(|v| v.1),
                         color: c.color.map(|v| v.1),
                         display: c.display.map(|v| v.1),
                     },

@@ -1,6 +1,8 @@
 //! Vertical block flow in integer CSS pixels. Text is already split at
 //! permitted line breaks. The caller supplies font metrics and link IDs.
 
+use crate::css::Align;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Word<'a> {
     pub text: &'a str,
@@ -49,6 +51,8 @@ fn add(a: u32, b: u32) -> Result<u32, LayoutError> {
 pub(crate) struct Flow<'a> {
     layout: Layout<'a>,
     end: Option<u32>,
+    start: usize,
+    align: Align,
     padding: u32,
     line_height: u32,
 }
@@ -62,9 +66,37 @@ impl<'a> Flow<'a> {
                 fragments: Vec::new(),
             },
             end: None,
+            start: 0,
+            align: Align::Left,
             padding,
             line_height,
         }
+    }
+
+    pub fn set_block(&mut self, align: Align, height: u32) {
+        debug_assert!(self.end.is_none());
+        self.align = align;
+        self.line_height = height;
+    }
+
+    fn align_line(&mut self) {
+        let Some(end) = self.end else { return };
+        let free = self
+            .layout
+            .width
+            .saturating_sub(self.padding)
+            .saturating_sub(end);
+        let shift = match self.align {
+            Align::Left => 0,
+            Align::Center => free / 2,
+            Align::Right => free,
+        };
+        if shift > 0 {
+            for f in &mut self.layout.fragments[self.start..] {
+                f.x += shift;
+            }
+        }
+        self.start = self.layout.fragments.len();
     }
 
     pub fn push(
@@ -76,7 +108,7 @@ impl<'a> Flow<'a> {
     ) -> Result<u32, LayoutError> {
         let right = self.layout.width.saturating_sub(self.padding);
         let mut x = self.padding;
-        let y = &mut self.layout.height;
+        let mut y = self.layout.height;
         if let Some(previous) = self.end {
             if let Some(next) = previous
                 .checked_add(space)
@@ -84,25 +116,28 @@ impl<'a> Flow<'a> {
             {
                 x = next;
             } else {
-                *y = add(*y, self.line_height)?;
+                self.align_line();
+                y = add(y, self.line_height)?;
             }
         } else {
-            *y = add(*y, self.padding)?;
+            y = add(y, self.padding)?;
         }
+        self.layout.height = y;
         self.end = Some(add(x, advance)?);
         self.layout.fragments.push(Fragment {
             text: word.text,
             link: word.link,
             color,
             x,
-            y: *y,
+            y,
             width: advance,
             height: self.line_height,
         });
-        Ok(*y)
+        Ok(y)
     }
 
     pub fn flush(&mut self, empty_height: u32) -> Result<(), LayoutError> {
+        self.align_line();
         let y = &mut self.layout.height;
         if self.end.take().is_some() {
             *y = add(add(*y, self.line_height)?, self.padding)?;

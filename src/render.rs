@@ -43,11 +43,15 @@ impl<'a> Page<'a> {
         let mut images = HashMap::new();
         let space = measure(" ");
         let mut gap = false;
+        let mut block = (crate::css::Align::Left, 24);
+        let mut parents = Vec::new();
         // None marks the end of a block. Avoid recursion on deeply nested input.
         let mut stack = vec![Some((doc.dom().root(), None, None))];
         while let Some(event) = stack.pop() {
             let Some((node, link, inherited)) = event else {
                 flow.flush(0)?;
+                block = parents.pop().expect("paired block exit");
+                flow.set_block(block.0, block.1);
                 continue;
             };
             let name = node.html_name();
@@ -104,7 +108,10 @@ impl<'a> Page<'a> {
             let default_block = matches!(
                 name,
                 Some(
-                    "p" | "div"
+                    "body"
+                        | "html"
+                        | "p"
+                        | "div"
                         | "main"
                         | "article"
                         | "section"
@@ -129,7 +136,13 @@ impl<'a> Page<'a> {
                 )
             );
             if style.display.map_or(default_block, |d| d == Display::Block) || name == Some("br") {
-                flow.flush(if name == Some("br") { 24 } else { 0 })?;
+                flow.flush(if name == Some("br") { block.1 } else { 0 })?;
+                parents.push(block);
+                block = (
+                    style.align.unwrap_or(block.0),
+                    style.line_height.map(u32::from).unwrap_or(block.1),
+                );
+                flow.set_block(block.0, block.1);
                 stack.push(None);
             }
             let link = ids.get(&node.id()).copied().or(link);

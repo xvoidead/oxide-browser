@@ -114,3 +114,26 @@ fn streaming_flow_preserves_blank_lines_and_inline_spaces() {
     );
     assert_eq!(page.layout.height(), 104);
 }
+
+#[test]
+fn block_metrics_follow_cascade_wrapping_and_hit_testing() {
+    let doc = parse(
+        "<style>div{text-align:center;line-height:32px}p{text-align:right!important}</style><div><p style='text-align:left;line-height:-3px'><a href='/ok'>aa bb cc</a></p>z</div>q",
+    );
+    let page = Page::flow(&doc, 64, |s| s.len() as u32 * 8).unwrap();
+    let view = page.layout.viewport(300, 0);
+    assert_eq!(
+        view.visible()
+            .map(|f| (f.x, f.y, f.height))
+            .collect::<Vec<_>>(),
+        [
+            (16, 8, 32),
+            (40, 8, 32),
+            (40, 40, 32),
+            (28, 88, 32),
+            (8, 136, 24)
+        ]
+    );
+    assert!(page.link_at(300, 0, 39, 41).is_none());
+    assert_eq!(page.link_at(300, 0, 40, 41).unwrap().url.path(), "/ok");
+}
