@@ -359,3 +359,31 @@ fn window_buttons_and_edges_follow_window_state() {
     frame(false, vec![Event::PointerMoved(p), button(p, true)]);
     assert!(frame(false, vec![Event::PointerMoved(pos2(960., 26.))]).contains(&StartDrag));
 }
+
+#[test]
+fn transition_reverses_and_stops_requesting_frames() {
+    let ctx = Context::default();
+    let frame = |time, active| {
+        let mut value = 0.;
+        let out = ctx.run_ui(
+            RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                value = transition(ui.ctx(), Id::new("test"), active, 0.2);
+            },
+        );
+        (value, out.viewport_output[&ViewportId::ROOT].repaint_delay)
+    };
+    assert_eq!(frame(0., false).0, 0.);
+    frame(0.02, true);
+    let mid = frame(0.1, true).0;
+    assert!(mid > 0. && mid < 1.);
+    let back = frame(0.12, false).0;
+    assert!(back > 0. && back < mid);
+    for i in 7..24 {
+        frame(i as f64 * 0.02, false);
+    }
+    assert_eq!(frame(0.5, false), (0., Duration::MAX));
+}

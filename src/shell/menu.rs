@@ -12,22 +12,14 @@ fn row(ui: &mut Ui, r: Rect, id: &str, label: &str, active: bool) -> Response {
         .interact(r, ui.id().with(id), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     let p = ui.painter();
-    if response.hovered() || active {
-        p.rect_filled(
-            r,
-            10,
-            if response.hovered() || id == "help" {
-                HOVER
-            } else {
-                SURFACE
-            },
-        );
-    }
-    let col = if active || response.hovered() {
-        TEXT
-    } else {
-        LABEL
-    };
+    let t = transition(
+        ui.ctx(),
+        response.id.with("row"),
+        active || response.hovered(),
+        0.13,
+    );
+    p.rect_filled(r, 10, SURFACE.lerp_to_gamma(HOVER, t));
+    let col = LABEL.lerp_to_gamma(TEXT, t);
     glyph(p, r.left_center() + vec2(19., 0.), id, col);
     p.text(
         r.left_center() + vec2(38., 0.),
@@ -60,20 +52,27 @@ impl Menu {
         drawer: &mut Option<Drawer>,
         file: &mut String,
     ) -> bool {
-        if !self.menu {
+        let open = transition(ctx, Id::new("menu-open"), self.menu, 0.17);
+        let help = transition(ctx, Id::new("help-open"), self.menu && self.help, 0.15);
+        if open <= 0. && !self.menu {
             return false;
         }
         let mut toggle = false;
         let mut dismiss = false;
         let rect = ctx.content_rect();
-        let pos = pos2(rect.right() - 284., rect.top() + 89.);
+        let pos = pos2(rect.right() - 284., rect.top() + 89. - 9. * (1. - open));
         let menu = Area::new(Id::new("profile-menu"))
             .order(Order::Foreground)
+            .interactable(self.menu)
             .fixed_pos(pos)
             .default_size(vec2(274., 232.))
             .movable(false)
             .fade_in(false)
             .show(ctx, |ui| {
+                ui.set_opacity(open);
+                if !self.menu {
+                    ui.disable();
+                }
                 let (r, _) = ui.allocate_exact_size(vec2(274., 232.), Sense::hover());
                 let p = ui.painter().clone();
                 p.rect_filled(r, 19, SURFACE);
@@ -139,14 +138,16 @@ impl Menu {
                 }
             });
         let mut bounds = menu.response.rect;
-        if self.help {
+        if help > 0. || self.help {
             let child = Area::new(Id::new("help-menu"))
                 .order(Order::Foreground)
-                .fixed_pos(pos + vec2(-304., 0.))
+                .interactable(self.menu && self.help)
+                .fixed_pos(pos + vec2(-304. + 8. * (1. - help), 0.))
                 .default_size(vec2(300., 269.))
                 .movable(false)
                 .fade_in(false)
                 .show(ctx, |ui| {
+                    ui.set_opacity(help.min(open));
                     let (r, _) = ui.allocate_exact_size(vec2(300., 269.), Sense::hover());
                     let p = ui.painter();
                     p.rect_filled(r, 19, SURFACE);

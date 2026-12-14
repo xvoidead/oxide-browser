@@ -146,17 +146,14 @@ fn tabs(ui: &mut Ui, profile: &mut Profile) -> bool {
         if response.middle_clicked() {
             close = Some(i);
         }
-        if profile.active == i || response.hovered() {
-            p.rect_filled(
-                area,
-                10,
-                if profile.active == i {
-                    SURFACE
-                } else {
-                    Color32::from_white_alpha(12)
-                },
-            );
-        }
+        let active = transition(
+            ui.ctx(),
+            response.id.with("selected"),
+            profile.active == i,
+            0.19,
+        );
+        let base = INK.lerp_to_gamma(Color32::from_gray(36), hover(&response));
+        p.rect_filled(area, 10, base.lerp_to_gamma(SURFACE, active));
         let c = area.left_center();
         let site = c + vec2(17., 0.);
         if t.load.is_some() {
@@ -236,9 +233,7 @@ fn bookmarks(ui: &mut Ui, profile: &mut Profile, drawer: &mut Option<Drawer>) {
         let res = ui
             .interact(area, ui.id().with(i), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
-        if res.hovered() {
-            p.rect_filled(area, 7, SURFACE);
-        }
+        p.rect_filled(area, 7, BAR.lerp_to_gamma(SURFACE, hover(&res)));
         glyph(&p, area.left_center() + vec2(13., 0.), "globe", MUTED);
         p.with_clip_rect(area)
             .galley(area.min + vec2(27., 5.), title, LABEL);
@@ -257,9 +252,7 @@ fn bookmarks(ui: &mut Ui, profile: &mut Profile, drawer: &mut Option<Drawer>) {
     let res = ui
         .interact(area, ui.id().with("all"), Sense::click())
         .on_hover_text("Все закладки");
-    if res.hovered() {
-        p.rect_filled(area, 7, SURFACE);
-    }
+    p.rect_filled(area, 7, BAR.lerp_to_gamma(SURFACE, hover(&res)));
     glyph(&p, area.left_center() + vec2(13., 0.), "marks", LABEL);
     if profile.marks.is_empty() {
         p.text(
@@ -367,8 +360,14 @@ fn toolbar(
             state.store(ui.ctx(), res.id);
         }
     }
-    if res.has_focus() {
-        p.rect_stroke(field, 11, Stroke::new(1.2f32, ACCENT), StrokeKind::Inside);
+    let focus = transition(ui.ctx(), res.id.with("focus"), res.has_focus(), 0.16);
+    if focus > 0. {
+        p.rect_stroke(
+            field,
+            11,
+            Stroke::new(1.2f32, ACCENT.gamma_multiply(focus)),
+            StrokeKind::Inside,
+        );
     }
     if res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
         profile.submit();

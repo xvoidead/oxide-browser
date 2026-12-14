@@ -36,28 +36,33 @@ pub fn logo(p: &Painter, c: Pos2, r: f32, private: bool) {
     );
 }
 
+pub fn transition(ctx: &Context, id: Id, active: bool, seconds: f32) -> f32 {
+    let t = ctx.animate_bool_with_time(id, active, seconds);
+    t * t * (3. - 2. * t)
+}
+
+pub fn hover(res: &Response) -> f32 {
+    transition(&res.ctx, res.id.with("hover"), res.hovered(), 0.14)
+}
+
 pub fn icon(ui: &mut Ui, rect: Rect, id: &str, label: &str, on: bool) -> bool {
     let res = ui
         .interact(rect, ui.id().with(id), Sense::click())
         .on_hover_text(label)
         .on_hover_cursor(CursorIcon::PointingHand);
     let p = ui.painter();
-    if res.hovered() || on {
-        p.rect_filled(rect, 8, Color32::from_white_alpha(if on { 30 } else { 17 }));
-    }
-    let c = rect.center();
-    glyph(
-        p,
-        c,
-        id,
-        if on {
-            Color32::from_rgb(255, 154, 100)
-        } else if res.hovered() {
-            TEXT
-        } else {
-            LABEL
-        },
+    let over = hover(&res);
+    let active = transition(ui.ctx(), res.id.with("active"), on, 0.16);
+    let alpha = lerp(17. * over..=30., active);
+    p.rect_filled(
+        rect.shrink(2. * (1. - over)),
+        8,
+        Color32::from_white_alpha(alpha as u8),
     );
+    let color = LABEL
+        .lerp_to_gamma(TEXT, over)
+        .lerp_to_gamma(Color32::from_rgb(255, 154, 100), active);
+    glyph(p, rect.center(), id, color);
     res.clicked()
 }
 

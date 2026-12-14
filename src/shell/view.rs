@@ -45,11 +45,15 @@ pub fn home(ui: &mut Ui, profile: &mut Profile, query: &mut String) {
         22,
         Stroke::new(
             1.0f32,
-            if response.has_focus() {
-                Color32::from_gray(102)
-            } else {
-                Color32::from_gray(61)
-            },
+            Color32::from_gray(61).lerp_to_gamma(
+                ACCENT,
+                transition(
+                    ui.ctx(),
+                    response.id.with("focus"),
+                    response.has_focus(),
+                    0.18,
+                ),
+            ),
         ),
         StrokeKind::Inside,
     );
@@ -57,14 +61,11 @@ pub fn home(ui: &mut Ui, profile: &mut Profile, query: &mut String) {
     let submit = ui
         .interact(go, ui.id().with("search"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
+    let over = hover(&submit);
     p.circle_filled(
         go.center(),
-        17.,
-        if submit.hovered() {
-            Color32::from_rgb(238, 107, 39)
-        } else {
-            ACCENT
-        },
+        17. + 1.5 * over,
+        ACCENT.lerp_to_gamma(Color32::from_rgb(238, 107, 39), over),
     );
     glyph(&p, go.center(), "up", TEXT);
     glyph(&p, search.left_center() + vec2(25., 0.), "search", LABEL);
@@ -128,7 +129,11 @@ pub fn home(ui: &mut Ui, profile: &mut Profile, query: &mut String) {
         let res = ui
             .interact(area, ui.id().with(i), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
-        p.rect_filled(tile, 14, if res.hovered() { HOVER } else { SURFACE });
+        let over = hover(&res);
+        let lift = vec2(0., -4. * over);
+        let c = c + lift;
+        let tile = tile.translate(lift);
+        p.rect_filled(tile, 14, SURFACE.lerp_to_gamma(HOVER, over));
         p.rect_stroke(
             tile,
             14,
