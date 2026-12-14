@@ -152,3 +152,22 @@ fn compound_selectors_and_per_property_specificity() {
         (80, 38, Some([255, 0, 0]))
     );
 }
+
+#[test]
+fn nested_box_width_and_type_are_restored_after_exit() {
+    let doc = parse(
+        "<body style='margin:0'><div style='margin:4px 10px;padding:2px 6px;width:50%;max-width:60px'><span style='background:#acf;font-size:30px'>x</span> aa bb</div><a href='ok'>after</a>",
+    );
+    let page = Page::flow(&doc, 180, |s| s.len() as u32 * 10).unwrap();
+    let v = page.layout.viewport(500, 0);
+    let fs: Vec<_> = v.visible().collect();
+    assert_eq!(
+        (fs[0].x, fs[0].y, fs[0].width, fs[0].height),
+        (16, 6, 15, 34)
+    );
+    assert_eq!(fs[0].background, Some([170, 204, 255]));
+    assert_eq!((fs[1].x, fs[1].height), (41, 34));
+    assert_eq!((fs[2].x, fs[2].y), (16, 40));
+    assert_eq!((fs[3].x, fs[3].y, fs[3].font_size), (0, 70, 20));
+    assert!(fs[3].underline);
+}

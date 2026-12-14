@@ -31,6 +31,24 @@ impl<'a> Page<'a> {
         doc: &'a Document,
         width: u32,
         mut measure: impl FnMut(&str) -> u32,
+        image_size: impl FnMut(NodeId) -> Option<[u32; 2]>,
+    ) -> Result<Self, LayoutError> {
+        Self::styled(
+            doc,
+            width,
+            |s, size| {
+                ((u64::from(measure(s)) * u64::from(size))
+                    .div_ceil(20)
+                    .min(u64::from(u32::MAX))) as u32
+            },
+            image_size,
+        )
+    }
+
+    fn styled(
+        doc: &'a Document,
+        width: u32,
+        mut measure: impl FnMut(&str, u16) -> u32,
         mut image_size: impl FnMut(NodeId) -> Option<[u32; 2]>,
     ) -> Result<Self, LayoutError> {
         let links: Vec<_> = doc.links().collect();
@@ -41,22 +59,39 @@ impl<'a> Page<'a> {
             .collect();
         let mut flow = Flow::new(width, 8, 24);
         let mut images = HashMap::new();
-        let space = measure(" ");
+        let mut space = measure(" ", 20);
+        let mut space_size = 20;
         let mut gap = false;
         let mut block = (crate::css::Align::Left, 24);
         let mut parents = Vec::new();
         // None marks the end of a block. Avoid recursion on deeply nested input.
-        let mut stack = vec![Some((doc.dom().root(), None, None))];
+        let mut stack = vec![Some((doc.dom().root(), None, None, 20, false, None))];
         while let Some(event) = stack.pop() {
-            let Some((node, link, inherited)) = event else {
+            let Some((node, link, inherited, parent_size, parent_underline, inline_bg)) = event
+            else {
                 flow.flush(0)?;
-                block = parents.pop().expect("paired block exit");
+                let (prev, area) = parents.pop().expect("paired block exit");
+                flow.leave(area)?;
+                block = prev;
                 flow.set_block(block.0, block.1);
                 continue;
             };
             let name = node.html_name();
             let style = doc.styles.get(node);
             let color = style.color.or(inherited);
+            let size = style.size.unwrap_or(match name {
+                Some("h1") => 36,
+                Some("h2") => 30,
+                Some("h3") => 24,
+                Some("small") => 16,
+                _ => parent_size,
+            });
+            let underline = style
+                .underline
+                .unwrap_or(parent_underline || name == Some("u") || ids.contains_key(&node.id()));
+            flow.inline_background = inline_bg;
+            flow.size = size;
+            flow.underline = underline;
             if style.display == Some(Display::None)
                 || node.attr("hidden").is_some()
                 || matches!(
@@ -71,7 +106,7 @@ impl<'a> Page<'a> {
                 && w > 0
                 && h > 0
             {
-                let draw = w.min(width.saturating_sub(16)).max(1);
+                let draw = w.min(flow.available()).max(1);
                 let height = ((u64::from(h) * u64::from(draw) / u64::from(w)) as u32).max(1);
                 let y = flow.image(
                     Word {
@@ -91,15 +126,22 @@ impl<'a> Page<'a> {
                 _ => None,
             };
             if let Some(text) = text {
+                if size != space_size {
+                    space = measure(" ", size);
+                    space_size = size;
+                }
                 for part in text.split_inclusive([' ', '\t', '\n', '\r', '\x0c']) {
                     let token = part.trim_end_matches([' ', '\t', '\n', '\r', '\x0c']);
                     if !token.is_empty() {
                         flow.push(
                             Word { text: token, link },
-                            measure(token),
+                            measure(token, size),
                             if gap { space } else { 0 },
                             color,
                         )?;
+                        if size != 20 {
+                            flow.grow_line(u32::from(size) + 4);
+                        }
                     }
                     gap = token.len() != part.len();
                 }
@@ -135,9 +177,19 @@ impl<'a> Page<'a> {
                         | "hr"
                 )
             );
-            if style.display.map_or(default_block, |d| d == Display::Block) || name == Some("br") {
+            let is_block =
+                style.display.map_or(default_block, |d| d == Display::Block) || name == Some("br");
+            let next_bg = if is_block {
+                None
+            } else {
+                style.background.or(inline_bg)
+            };
+            if is_block {
                 flow.flush(if name == Some("br") { block.1 } else { 0 })?;
-                parents.push(block);
+                parents.push((
+                    block,
+                    flow.enter(style, matches!(name, Some("html" | "body")))?,
+                ));
                 block = (
                     style.align.unwrap_or(block.0),
                     style.line_height.map(u32::from).unwrap_or(block.1),
@@ -149,7 +201,7 @@ impl<'a> Page<'a> {
             stack.extend(
                 node.children()
                     .rev()
-                    .map(|child| Some((child, link, color))),
+                    .map(|child| Some((child, link, color, size, underline, next_bg))),
             );
         }
         let layout = flow.finish()?;
@@ -202,12 +254,14 @@ impl<'a> Renderer<'a> {
     ) -> Result<Self, RenderError> {
         let font = FontRef::try_from_slice(font_bytes).map_err(|_| RenderError::InvalidFont)?;
         let face = rustybuzz::Face::from_slice(font_bytes, 0).ok_or(RenderError::InvalidFont)?;
-        let scale = font.as_scaled(20.).h_scale_factor();
+
         let mut advances = HashMap::new();
-        let page = Page::flow_with_images(
+        let page = Page::styled(
             doc,
             width,
-            |s| {
+            |s, size| {
+                let scale = font.as_scaled(f32::from(size)).h_scale_factor();
+                let advances = advances.entry(size).or_insert_with(HashMap::new);
                 if let Some(width) = advances.get(s) {
                     return *width;
                 }
@@ -242,15 +296,32 @@ impl<'a> Renderer<'a> {
             .ok_or(RenderError::FrameTooLarge)?;
         let mut rgb = vec![255; len as usize];
         let view = self.page.layout.viewport(height, scroll);
-        let font = self.font.as_scaled(20.0);
+        let top = view.scroll_offset();
+        for area in &self.page.layout.backgrounds {
+            if area.x >= self.width {
+                continue;
+            }
+            let end = (area.y + area.height).saturating_sub(top).min(height);
+            for y in area.y.saturating_sub(top)..end {
+                let start = y * self.width;
+                let right = (area.x + area.width).min(self.width);
+                rgb.as_chunks_mut::<3>().0[(start + area.x) as usize..(start + right) as usize]
+                    .fill(area.color);
+            }
+        }
         for f in view.visible() {
-            if f.link.is_some() && f.link == self.page.focus.id() {
+            let focused = f.link.is_some() && f.link == self.page.focus.id();
+            if let Some(fill) = if focused {
+                Some([255, 218, 100])
+            } else {
+                f.background
+            } {
                 let top = view.scroll_offset();
                 let right = (f.x + f.width).min(self.width);
                 for y in f.y.saturating_sub(top)..(f.y + f.height - top).min(height) {
                     let start = (y * self.width + f.x) as usize;
                     let end = (y * self.width + right) as usize;
-                    rgb.as_chunks_mut::<3>().0[start..end].fill([255, 218, 100]);
+                    rgb.as_chunks_mut::<3>().0[start..end].fill(fill);
                 }
             }
             if self.page.images.contains_key(&f.y) {
@@ -262,8 +333,19 @@ impl<'a> Renderer<'a> {
                 [24, 30, 40]
             });
             // Rasterize relative to the line so scroll offsets cannot change subpixel coverage.
+            let size = f32::from(f.font_size);
+            let font = self.font.as_scaled(size);
             let line_y = i64::from(f.y) - i64::from(view.scroll_offset());
-            let baseline = font.ascent() + (f.height as f32 - 20.) * 0.5;
+            let baseline = font.ascent() + (f.height as f32 - size) * 0.5;
+            if f.underline {
+                let y = line_y + (baseline + 1.).round() as i64;
+                if y >= 0 && y < i64::from(height) {
+                    let row = y as u32 * self.width;
+                    let right = (f.x + f.width).min(self.width);
+                    rgb.as_chunks_mut::<3>().0[(row + f.x) as usize..(row + right) as usize]
+                        .fill(color);
+                }
+            }
             let mut x = f.x as f32;
             let run = shape(&self.face, f.text);
             let scale = font.h_scale_factor();
@@ -273,7 +355,7 @@ impl<'a> Renderer<'a> {
                 }
                 let id = ab_glyph::GlyphId(info.glyph_id as u16);
                 let glyph = id.with_scale_and_position(
-                    20.,
+                    size,
                     point(
                         x + pos.x_offset as f32 * scale,
                         baseline - pos.y_offset as f32 * scale,

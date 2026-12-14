@@ -6,6 +6,7 @@ fn main() {
         .nth(1)
         .unwrap_or_else(|| r"C:\Windows\Fonts\arial.ttf".into());
     let font = fs::read(path).expect("Pass a path to a TrueType font");
+    first_screen(&font);
     for (name, html) in [
         ("index", include_str!("pages/index.html")),
         ("next", include_str!("pages/next.html")),
@@ -47,4 +48,37 @@ fn main() {
             assert!(heights[0] > heights[1]);
         }
     }
+}
+
+fn first_screen(font: &[u8]) {
+    let doc = Document::parse(
+        Url::parse("https://local.test/first-screen.html").unwrap(),
+        include_str!("pages/first-screen.html"),
+    )
+    .unwrap();
+    let mut heights = Vec::new();
+    for width in [360, 760] {
+        let r = Renderer::new(&doc, width, font).unwrap();
+        let height = r.page.layout.height();
+        heights.push(height);
+        let full = r.paint(height, 0).unwrap();
+        let top = r.page.layout.viewport(120, u32::MAX).scroll_offset();
+        let crop = r.paint(120, top).unwrap();
+        assert!(crop == full[(top * width * 3) as usize..]);
+        let view = r.page.layout.viewport(120, top);
+        let link = view.visible().find(|f| f.link.is_some()).unwrap();
+        assert_eq!(
+            r.page
+                .link_at(120, top, link.x + 1, link.y - top + 1)
+                .unwrap()
+                .url
+                .path(),
+            "/next.html"
+        );
+        let file = fs::File::create(format!("target/first-screen-{width}.png")).unwrap();
+        let mut png = png::Encoder::new(BufWriter::new(file), width, height);
+        png.set_color(png::ColorType::Rgb);
+        png.write_header().unwrap().write_image_data(&full).unwrap();
+    }
+    assert!(heights[0] > heights[1]);
 }

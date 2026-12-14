@@ -25,6 +25,9 @@ pub struct Fragment<'a> {
     pub text: &'a str,
     pub link: Option<usize>,
     pub color: Option<[u8; 3]>,
+    pub background: Option<[u8; 3]>,
+    pub font_size: u16,
+    pub underline: bool,
     pub x: u32,
     pub y: u32,
     pub width: u32,
@@ -35,6 +38,7 @@ pub struct Layout<'a> {
     width: u32,
     height: u32,
     fragments: Vec<Fragment<'a>>,
+    pub(crate) backgrounds: Vec<Background>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -52,6 +56,12 @@ pub(crate) struct Flow<'a> {
     layout: Layout<'a>,
     end: Option<u32>,
     start: usize,
+    left: u32,
+    right: u32,
+    pub size: u16,
+    pub inline_background: Option<[u8; 3]>,
+    pub underline: bool,
+    min_height: u32,
     align: Align,
     padding: u32,
     line_height: u32,
@@ -64,9 +74,16 @@ impl<'a> Flow<'a> {
                 width,
                 height: 0,
                 fragments: Vec::new(),
+                backgrounds: Vec::new(),
             },
             end: None,
             start: 0,
+            left: 0,
+            right: width,
+            size: 20,
+            inline_background: None,
+            underline: false,
+            min_height: line_height,
             align: Align::Left,
             padding,
             line_height,
@@ -76,25 +93,21 @@ impl<'a> Flow<'a> {
     pub fn set_block(&mut self, align: Align, height: u32) {
         debug_assert!(self.end.is_none());
         self.align = align;
+        self.min_height = height;
         self.line_height = height;
     }
 
     fn align_line(&mut self) {
         let Some(end) = self.end else { return };
-        let free = self
-            .layout
-            .width
-            .saturating_sub(self.padding)
-            .saturating_sub(end);
+        let free = self.right.saturating_sub(self.padding).saturating_sub(end);
         let shift = match self.align {
             Align::Left => 0,
             Align::Center => free / 2,
             Align::Right => free,
         };
-        if shift > 0 {
-            for f in &mut self.layout.fragments[self.start..] {
-                f.x += shift;
-            }
+        for f in &mut self.layout.fragments[self.start..] {
+            f.x += shift;
+            f.height = self.line_height;
         }
         self.start = self.layout.fragments.len();
     }
@@ -106,8 +119,8 @@ impl<'a> Flow<'a> {
         space: u32,
         color: Option<[u8; 3]>,
     ) -> Result<u32, LayoutError> {
-        let right = self.layout.width.saturating_sub(self.padding);
-        let mut x = self.padding;
+        let right = self.right.saturating_sub(self.padding);
+        let mut x = add(self.left, self.padding)?;
         let mut y = self.layout.height;
         if let Some(previous) = self.end {
             if let Some(next) = previous
@@ -118,6 +131,7 @@ impl<'a> Flow<'a> {
             } else {
                 self.align_line();
                 y = add(y, self.line_height)?;
+                self.line_height = self.min_height;
             }
         } else {
             y = add(y, self.padding)?;
@@ -128,6 +142,9 @@ impl<'a> Flow<'a> {
             text: word.text,
             link: word.link,
             color,
+            font_size: self.size,
+            background: self.inline_background,
+            underline: self.underline,
             x,
             y,
             width: advance,
@@ -141,6 +158,7 @@ impl<'a> Flow<'a> {
         let y = &mut self.layout.height;
         if self.end.take().is_some() {
             *y = add(add(*y, self.line_height)?, self.padding)?;
+            self.line_height = self.min_height;
         } else {
             *y = add(*y, empty_height)?;
         }
@@ -177,6 +195,7 @@ impl<'a> Layout<'a> {
             }
             flow.padding = block.padding;
             flow.line_height = block.line_height;
+            flow.min_height = block.line_height;
             let mut empty = true;
             for word in block.words.iter().filter(|w| !w.text.is_empty()) {
                 flow.push(*word, measure(word.text), block.space, None)?;
@@ -236,5 +255,95 @@ impl<'a> Viewport<'_, 'a> {
         self.visible()
             .find(|f| f.y <= doc_y && doc_y < f.y + f.height && f.x <= x && x < f.x + f.width)?
             .link
+    }
+}
+
+pub(crate) struct Background {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub color: [u8; 3],
+}
+pub(crate) struct Parent {
+    left: u32,
+    right: u32,
+    padding: u32,
+    bottom: u32,
+    margin: u32,
+    background: Option<usize>,
+}
+impl Flow<'_> {
+    pub fn available(&self) -> u32 {
+        self.right
+            .saturating_sub(self.left)
+            .saturating_sub(self.padding.saturating_mul(2))
+    }
+    pub fn enter(&mut self, style: crate::css::Style, root: bool) -> Result<Parent, LayoutError> {
+        let mut old = Parent {
+            left: self.left,
+            right: self.right,
+            padding: self.padding,
+            bottom: 0,
+            margin: 0,
+            background: None,
+        };
+        let custom = style.padding.is_some()
+            || style.margin.is_some()
+            || style.width.is_some()
+            || style.max_width.is_some();
+        let [mt, mr, mb, ml] = style.margin.unwrap_or_default().map(u32::from);
+        let [pt, pr, pb, pl] = style.padding.unwrap_or_default().map(u32::from);
+        if custom && root {
+            self.padding = 0;
+        }
+        let inset = if custom { self.padding } else { 0 };
+        let x = add(self.left, add(inset, ml)?)?;
+        let available = self
+            .right
+            .saturating_sub(inset)
+            .saturating_sub(mr)
+            .saturating_sub(x);
+        let inner = available.saturating_sub(pr + pl);
+        let width = style
+            .width
+            .map_or(inner, |w| w.resolve(available))
+            .min(style.max_width.map_or(inner, |w| w.resolve(available)))
+            .min(inner);
+        self.layout.height = add(self.layout.height, mt)?;
+        if let Some(color) = style.background {
+            old.background = Some(self.layout.backgrounds.len());
+            self.layout.backgrounds.push(Background {
+                x,
+                y: self.layout.height,
+                width: add(width, pl + pr)?.min(available),
+                height: 0,
+                color,
+            });
+        }
+        if custom {
+            self.left = add(x, pl)?;
+            self.right = add(self.left, width)?;
+            self.padding = 0;
+            self.layout.height = add(self.layout.height, pt)?;
+            old.bottom = pb;
+            old.margin = mb;
+        }
+        Ok(old)
+    }
+    pub fn leave(&mut self, old: Parent) -> Result<(), LayoutError> {
+        self.layout.height = add(self.layout.height, old.bottom)?;
+        if let Some(index) = old.background {
+            let area = &mut self.layout.backgrounds[index];
+            area.height = self.layout.height - area.y;
+        }
+        self.layout.height = add(self.layout.height, old.margin)?;
+        self.left = old.left;
+        self.right = old.right;
+        self.padding = old.padding;
+        Ok(())
+    }
+    pub fn grow_line(&mut self, height: u32) {
+        self.line_height = self.line_height.max(height);
     }
 }
