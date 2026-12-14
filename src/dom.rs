@@ -5,7 +5,7 @@ mod builder;
 use html5ever::{QualName, ns, tree_builder::QuirksMode};
 use std::iter::successors;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct NodeId(usize);
 
 pub enum NodeKind {
@@ -60,6 +60,19 @@ impl Dom {
         self.root()
             .subtree()
             .filter(|n| matches!(n.kind(), NodeKind::Element(_)))
+    }
+
+    /// First match in document order, excluding detached template fragments.
+    pub fn get_element_by_id(&self, id: &str) -> Option<NodeRef<'_>> {
+        if id.is_empty() {
+            return None;
+        }
+        self.elements().find(|node| node.attr("id") == Some(id))
+    }
+
+    pub fn body(&self) -> Option<NodeRef<'_>> {
+        self.elements()
+            .find(|node| matches!(node.html_name(), Some("body" | "frameset")))
     }
 }
 
