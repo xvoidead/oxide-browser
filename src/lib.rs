@@ -4,6 +4,7 @@
 pub mod document;
 pub mod dom;
 pub mod layout;
+pub mod local;
 
 use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
 pub use url::Url;
