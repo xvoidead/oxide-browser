@@ -16,6 +16,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 mime = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "http2"] }
 rustybuzz = "0.20"
+self_cell = "1"
 softbuffer = "0.4"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "io-util"] }

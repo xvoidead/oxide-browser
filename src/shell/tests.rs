@@ -8,7 +8,11 @@ fn populate(profile: &mut Profile, path: &str) {
     let request = tab.nav.begin(Action::Open(url.as_str())).unwrap().unwrap();
     tab.nav.commit(&request, url.clone()).unwrap();
     tab.input = url.to_string();
-    tab.doc = Some(Document::parse(url, include_str!("../../examples/pages/index.html")).unwrap());
+    tab.doc = Some(
+        Document::parse(url, include_str!("../../examples/pages/index.html"))
+            .unwrap()
+            .into(),
+    );
 }
 
 #[test]

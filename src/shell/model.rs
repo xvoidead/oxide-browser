@@ -44,7 +44,8 @@ pub struct WindowTab {
     pub nav: Tab,
     pub input: String,
     pub title: String,
-    pub doc: Option<Document>,
+    pub doc: Option<std::sync::Arc<Document>>,
+    pub canvas: super::canvas::Canvas,
     pub focus: Option<oxide_browser::dom::NodeId>,
     pub pictures: super::pictures::Pictures,
     pub forms: super::forms::Panel,
@@ -62,6 +63,7 @@ impl WindowTab {
             input: String::new(),
             title: String::new(),
             doc: None,
+            canvas: Default::default(),
             forms: Default::default(),
             focus: None,
             pictures: Default::default(),
@@ -124,7 +126,8 @@ impl WindowTab {
                 self.focus = None;
                 self.forms = super::forms::Panel::new(&doc);
                 self.pictures = super::pictures::Pictures::new(&doc);
-                self.doc = Some(doc);
+                self.canvas = Default::default();
+                self.doc = Some(doc.into());
                 self.error = None;
                 true
             }
@@ -310,6 +313,7 @@ impl Profile {
             if i != self.active && Some(i) != warm && t.load.is_none() && t.doc.take().is_some() {
                 t.forms = Default::default();
                 t.pictures = Default::default();
+                t.canvas = Default::default();
                 t.sleeping = true;
             }
         }

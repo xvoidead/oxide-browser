@@ -192,17 +192,38 @@ fn shape(face: &rustybuzz::Face<'_>, text: &str) -> rustybuzz::GlyphBuffer {
 
 impl<'a> Renderer<'a> {
     pub fn new(doc: &'a Document, width: u32, font_bytes: &'a [u8]) -> Result<Self, RenderError> {
+        Self::with_images(doc, width, font_bytes, |_| None)
+    }
+    pub fn with_images(
+        doc: &'a Document,
+        width: u32,
+        font_bytes: &'a [u8],
+        image_size: impl FnMut(NodeId) -> Option<[u32; 2]>,
+    ) -> Result<Self, RenderError> {
         let font = FontRef::try_from_slice(font_bytes).map_err(|_| RenderError::InvalidFont)?;
         let face = rustybuzz::Face::from_slice(font_bytes, 0).ok_or(RenderError::InvalidFont)?;
         let scale = font.as_scaled(20.).h_scale_factor();
-        let page = Page::flow(doc, width, |s| {
-            let advance = shape(&face, s)
-                .glyph_positions()
-                .iter()
-                .map(|pos| pos.x_advance as f32)
-                .sum::<f32>();
-            (advance * scale).ceil() as u32
-        })
+        let mut advances = HashMap::new();
+        let page = Page::flow_with_images(
+            doc,
+            width,
+            |s| {
+                if let Some(width) = advances.get(s) {
+                    return *width;
+                }
+                let advance = shape(&face, s)
+                    .glyph_positions()
+                    .iter()
+                    .map(|pos| pos.x_advance as f32)
+                    .sum::<f32>();
+                let width = (advance * scale).ceil() as u32;
+                if advances.len() < 4096 && s.len() <= 64 {
+                    advances.insert(s.to_owned(), width);
+                }
+                width
+            },
+            image_size,
+        )
         .map_err(RenderError::Layout)?;
         Ok(Self {
             page,
@@ -232,13 +253,17 @@ impl<'a> Renderer<'a> {
                     rgb.as_chunks_mut::<3>().0[start..end].fill([255, 218, 100]);
                 }
             }
+            if self.page.images.contains_key(&f.y) {
+                continue;
+            }
             let color = f.color.unwrap_or(if f.link.is_some() {
                 [20, 82, 200]
             } else {
                 [24, 30, 40]
             });
-            let baseline =
-                (i64::from(f.y) - i64::from(view.scroll_offset())) as f32 + font.ascent() + 2.;
+            // Rasterize relative to the line so scroll offsets cannot change subpixel coverage.
+            let line_y = i64::from(f.y) - i64::from(view.scroll_offset());
+            let baseline = font.ascent() + (f.height as f32 - 20.) * 0.5;
             let mut x = f.x as f32;
             let run = shape(&self.face, f.text);
             let scale = font.h_scale_factor();
@@ -259,7 +284,7 @@ impl<'a> Renderer<'a> {
                     let min = outline.px_bounds().min;
                     outline.draw(|dx, dy, a| {
                         let px = min.x as i64 + i64::from(dx);
-                        let py = min.y as i64 + i64::from(dy);
+                        let py = line_y + min.y as i64 + i64::from(dy);
                         if px < 0
                             || py < 0
                             || px >= i64::from(self.width)

@@ -1,4 +1,5 @@
 mod art;
+mod canvas;
 mod forms;
 mod menu;
 pub(crate) mod model;
@@ -84,11 +85,15 @@ pub fn run() -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn system_font() -> Option<Vec<u8>> {
-    let root = PathBuf::from(std::env::var_os("SystemRoot")?);
-    let bytes = std::fs::read(root.join("Fonts/segoeui.ttf")).ok()?;
-    ab_glyph::FontRef::try_from_slice(&bytes).ok()?;
-    Some(bytes)
+fn system_font() -> Option<&'static [u8]> {
+    static FONT: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        let root = PathBuf::from(std::env::var_os("SystemRoot")?);
+        let bytes = std::fs::read(root.join("Fonts/segoeui.ttf")).ok()?;
+        ab_glyph::FontRef::try_from_slice(&bytes).ok()?;
+        Some(bytes)
+    })
+    .as_deref()
 }
 
 fn theme(ctx: &Context) {
@@ -98,7 +103,7 @@ fn theme(ctx: &Context) {
         let name = "Segoe UI".to_owned();
         fonts
             .font_data
-            .insert(name.clone(), FontData::from_owned(bytes).into());
+            .insert(name.clone(), FontData::from_static(bytes).into());
         fonts
             .families
             .entry(FontFamily::Proportional)

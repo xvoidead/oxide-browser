@@ -2271,6 +2271,7 @@ dependencies = [
  "reqwest",
  "rustls",
  "rustybuzz",
+ "self_cell",
  "softbuffer",
  "tempfile",
  "tokio",

@@ -1,6 +1,6 @@
 use super::{art::*, model::Profile};
 use egui::*;
-use oxide_browser::{Action, interaction::Key as LinkKey, render::Page};
+use oxide_browser::{Action, interaction::Key as LinkKey};
 
 fn text(p: &Painter, c: Pos2, s: &str, size: f32, color: Color32) {
     p.text(
@@ -189,145 +189,128 @@ pub fn page(ui: &mut Ui, profile: &mut Profile) {
         .update(&profile.net, ui.ctx());
     let tab = profile.current();
     let Some(doc) = tab.doc.as_ref() else { return };
-    let font = FontId::proportional(17.);
+    let width = rect.width() as u32;
     let height = rect.height() as u32;
-    let Ok(mut page) = Page::flow_with_images(
-        doc,
-        rect.width() as u32,
-        |word| {
-            ui.fonts_mut(|fonts| {
-                word.chars()
-                    .map(|ch| fonts.glyph_width(&font, ch))
-                    .sum::<f32>()
-                    .ceil() as u32
-            })
-        },
-        |id| {
-            tab.pictures
-                .textures
-                .get(&id)
-                .map(|t| t.size().map(|n| n as u32))
-        },
-    ) else {
-        text(&p, rect.center(), "Ошибка раскладки", 16., INK);
+    if width == 0 || height == 0 {
         return;
-    };
-    let (wheel, key, enter, esc) = ui.input(|i| {
-        (
-            if i.pointer.hover_pos().is_some_and(|p| rect.contains(p)) {
-                i.smooth_scroll_delta.y
-            } else {
-                0.
-            },
-            (i.key_pressed(Key::Tab) && !i.modifiers.command).then_some(i.modifiers.shift),
-            i.key_pressed(Key::Enter),
-            i.key_pressed(Key::Escape),
-        )
-    });
-    tab.scroll = (tab.scroll as f32 - wheel).max(0.) as u32;
-    if esc || tab.load.is_some() {
-        tab.focus = None;
     }
-    if let Some(node) = tab.focus {
-        page.restore_focus(node);
-    }
-    if !ui.ctx().egui_wants_keyboard_input() && tab.load.is_none() {
-        if let Some(reverse) = key {
-            page.key(if reverse {
-                LinkKey::ShiftTab
-            } else {
-                LinkKey::Tab
+    let result = tab
+        .canvas
+        .show(doc, width, &tab.pictures, |renderer, frame| {
+            let page = &mut renderer.page;
+            page.key(LinkKey::Escape);
+            let (wheel, key, enter, esc) = ui.input(|i| {
+                (
+                    if i.pointer.hover_pos().is_some_and(|p| rect.contains(p)) {
+                        i.smooth_scroll_delta.y
+                    } else {
+                        0.
+                    },
+                    (i.key_pressed(Key::Tab) && !i.modifiers.command).then_some(i.modifiers.shift),
+                    i.key_pressed(Key::Enter),
+                    i.key_pressed(Key::Escape),
+                )
             });
-            tab.scroll = page.focus_scroll(height, tab.scroll);
-        }
-        let step = height.saturating_sub(24).max(1);
-        ui.input(|input| {
-            if input.key_pressed(Key::PageDown) {
-                tab.scroll = tab.scroll.saturating_add(step);
+            tab.scroll = (tab.scroll as f32 - wheel).max(0.) as u32;
+            if esc || tab.load.is_some() {
+                tab.focus = None;
             }
-            if input.key_pressed(Key::PageUp) {
-                tab.scroll = tab.scroll.saturating_sub(step);
+            if let Some(node) = tab.focus {
+                page.restore_focus(node);
             }
-            if input.key_pressed(Key::Home) {
-                tab.scroll = 0;
+            if !ui.ctx().egui_wants_keyboard_input() && tab.load.is_none() {
+                if let Some(reverse) = key {
+                    page.key(if reverse {
+                        LinkKey::ShiftTab
+                    } else {
+                        LinkKey::Tab
+                    });
+                    tab.scroll = page.focus_scroll(height, tab.scroll);
+                }
+                let step = height.saturating_sub(24).max(1);
+                ui.input(|input| {
+                    if input.key_pressed(Key::PageDown) {
+                        tab.scroll = tab.scroll.saturating_add(step);
+                    }
+                    if input.key_pressed(Key::PageUp) {
+                        tab.scroll = tab.scroll.saturating_sub(step);
+                    }
+                    if input.key_pressed(Key::Home) {
+                        tab.scroll = 0;
+                    }
+                    if input.key_pressed(Key::End) {
+                        tab.scroll = page.layout.height();
+                    }
+                });
             }
-            if input.key_pressed(Key::End) {
-                tab.scroll = page.layout.height();
+            tab.focus = page.focused_link().map(|l| l.element.id());
+            let view = page.layout.viewport(height, tab.scroll);
+            tab.scroll = view.scroll_offset();
+            let mut open = None;
+            if tab.load.is_some() {
+                tab.focus = None;
             }
-        });
-    }
-    tab.focus = page.focused_link().map(|l| l.element.id());
-    let view = page.layout.viewport(height, tab.scroll);
-    tab.scroll = view.scroll_offset();
-    let mut open = None;
-    if tab.load.is_some() {
-        tab.focus = None;
-    }
-    if enter
-        && tab.load.is_none()
-        && key.is_none()
-        && !ui.ctx().egui_wants_keyboard_input()
-        && let Some(link) = page.focused_link()
-    {
-        open = Some(link.url.clone());
-    }
-    let hit = ui.interact(rect, ui.id().with("viewport"), Sense::click());
-    if let Some(pos) = hit.hover_pos() {
-        let v = pos - rect.min;
-        if let Some(link) = page.link_at(height, tab.scroll, v.x as u32, v.y as u32) {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            if hit.clicked() {
+            if enter
+                && tab.load.is_none()
+                && key.is_none()
+                && !ui.ctx().egui_wants_keyboard_input()
+                && let Some(link) = page.focused_link()
+            {
                 open = Some(link.url.clone());
             }
-        }
-    }
-    for f in view.visible() {
-        let pos = rect.min + vec2(f.x as f32, f.y as f32 - tab.scroll as f32);
-        if let Some(id) = f.link
-            && page
-                .focused_link()
-                .is_some_and(|l| l.element.id() == page.links[id].element.id())
-        {
-            p.rect_filled(
-                Rect::from_min_size(pos, vec2(f.width as f32, f.height as f32)),
-                2,
-                Color32::LIGHT_YELLOW,
-            );
-        }
-        if let Some(texture) = page
-            .images
-            .get(&f.y)
-            .and_then(|id| tab.pictures.textures.get(id))
-        {
+            let hit = ui.interact(rect, ui.id().with("viewport"), Sense::click());
+            if let Some(pos) = hit.hover_pos() {
+                let v = pos - rect.min;
+                if let Some(link) = page.link_at(height, tab.scroll, v.x as u32, v.y as u32) {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    if hit.clicked() {
+                        open = Some(link.url.clone());
+                    }
+                }
+            }
+            let texture = frame.texture(ui.ctx(), renderer, width, height, tab.scroll)?;
+            let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
             p.image(
-                texture.id(),
-                Rect::from_min_size(pos, vec2(f.width as f32, f.height as f32)),
-                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                texture,
+                Rect::from_min_size(rect.min, vec2(width as f32, height as f32)),
+                uv,
                 Color32::WHITE,
             );
-            continue;
-        }
-        let color = if let Some([r, g, b]) = f.color {
-            Color32::from_rgb(r, g, b)
-        } else if f.link.is_some() {
-            Color32::from_rgb(48, 72, 202)
-        } else {
-            INK
-        };
-        p.text(pos, Align2::LEFT_TOP, f.text, font.clone(), color);
-    }
-    let total = page.layout.height() as f32;
-    if total > rect.height() {
-        let scale = rect.height() / total;
-        p.rect_filled(
-            Rect::from_min_size(
-                pos2(rect.right() - 6., rect.top() + tab.scroll as f32 * scale),
-                vec2(4., rect.height() * scale),
-            ),
-            2,
-            MUTED,
-        );
-    }
+            let page = &renderer.page;
+            let view = page.layout.viewport(height, tab.scroll);
+            for f in view.visible() {
+                let pos = rect.min + vec2(f.x as f32, f.y as f32 - tab.scroll as f32);
+                if let Some(texture) = page
+                    .images
+                    .get(&f.y)
+                    .and_then(|id| tab.pictures.textures.get(id))
+                {
+                    p.image(
+                        texture.id(),
+                        Rect::from_min_size(pos, vec2(f.width as f32, f.height as f32)),
+                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                        Color32::WHITE,
+                    );
+                }
+            }
+            let total = page.layout.height() as f32;
+            if total > rect.height() {
+                let scale = rect.height() / total;
+                p.rect_filled(
+                    Rect::from_min_size(
+                        pos2(rect.right() - 6., rect.top() + tab.scroll as f32 * scale),
+                        vec2(4., rect.height() * scale),
+                    ),
+                    2,
+                    MUTED,
+                );
+            }
+            Ok::<_, oxide_browser::render::RenderError>(open)
+        });
+    let Ok(Ok(open)) = result else {
+        text(&p, rect.center(), "Ошибка отрисовки", 16., INK);
+        return;
+    };
     if let Some(url) = open {
         tab.focus = None;
         profile.go(Action::Open(url.as_str()));
