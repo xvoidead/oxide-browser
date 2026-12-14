@@ -175,7 +175,7 @@ pub fn home(ui: &mut Ui, profile: &mut Profile, query: &mut String) {
     }
 }
 
-pub fn page(ui: &mut Ui, profile: &mut Profile, focus: &mut i32) {
+pub fn page(ui: &mut Ui, profile: &mut Profile) {
     let rect = ui.available_rect_before_wrap();
     let p = ui.painter().with_clip_rect(rect);
     p.rect_filled(rect, 0, Color32::WHITE);
@@ -220,33 +220,43 @@ pub fn page(ui: &mut Ui, profile: &mut Profile, focus: &mut i32) {
         )
     });
     tab.scroll = (tab.scroll as f32 - wheel).max(0.) as u32;
-    if esc {
-        *focus = 0;
+    if esc || tab.load.is_some() {
+        tab.focus = None;
     }
-    if let Some(reverse) = key
-        && !ui.ctx().egui_wants_keyboard_input()
-    {
-        *focus += if reverse { -1 } else { 1 };
-        if *focus == 0 {
-            *focus = if reverse { -1 } else { 1 }
+    if let Some(node) = tab.focus {
+        page.restore_focus(node);
+    }
+    if !ui.ctx().egui_wants_keyboard_input() && tab.load.is_none() {
+        if let Some(reverse) = key {
+            page.key(if reverse {
+                LinkKey::ShiftTab
+            } else {
+                LinkKey::Tab
+            });
+            tab.scroll = page.focus_scroll(height, tab.scroll);
         }
+        let step = height.saturating_sub(24).max(1);
+        ui.input(|input| {
+            if input.key_pressed(Key::PageDown) {
+                tab.scroll = tab.scroll.saturating_add(step);
+            }
+            if input.key_pressed(Key::PageUp) {
+                tab.scroll = tab.scroll.saturating_sub(step);
+            }
+            if input.key_pressed(Key::Home) {
+                tab.scroll = 0;
+            }
+            if input.key_pressed(Key::End) {
+                tab.scroll = page.layout.height();
+            }
+        });
     }
-    let link_key = if *focus > 0 {
-        LinkKey::Tab
-    } else {
-        LinkKey::ShiftTab
-    };
-    for _ in 0..focus.unsigned_abs().min(4096) {
-        page.key(link_key);
-    }
-    if key.is_some() {
-        tab.scroll = page.focus_scroll(height, tab.scroll);
-    }
+    tab.focus = page.focused_link().map(|l| l.element.id());
     let view = page.layout.viewport(height, tab.scroll);
     tab.scroll = view.scroll_offset();
     let mut open = None;
     if tab.load.is_some() {
-        *focus = 0;
+        tab.focus = None;
     }
     if enter
         && tab.load.is_none()
@@ -314,7 +324,7 @@ pub fn page(ui: &mut Ui, profile: &mut Profile, focus: &mut i32) {
         );
     }
     if let Some(url) = open {
+        tab.focus = None;
         profile.go(Action::Open(url.as_str()));
-        *focus = 0;
     }
 }

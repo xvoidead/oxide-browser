@@ -27,7 +27,7 @@ struct Browser {
     drawer: Option<Drawer>,
     query: String,
     download_url: String,
-    focus: i32,
+
     dir: PathBuf,
     tx: mpsc::Sender<String>,
     errors: mpsc::Receiver<()>,
@@ -69,7 +69,7 @@ pub fn run() -> Result<(), String> {
         drawer: None,
         query: String::new(),
         download_url: String::new(),
-        focus: 0,
+
         dir: home.join("Downloads/Oxide"),
         tx,
         errors,
@@ -538,7 +538,7 @@ impl Browser {
             });
         if changed {
             self.query.clear();
-            self.focus = 0;
+
             self.generation += 1;
         }
         let mut toggle = false;
@@ -576,7 +576,7 @@ impl Browser {
                 }
             }
             self.generation += 1;
-            self.focus = 0;
+
             self.drawer = None;
             self.download_url.clear();
             self.query.clear();
@@ -609,9 +609,9 @@ impl Browser {
                         profile.go(Action::Open(url.as_str()));
                     }
                     if result.active {
-                        self.focus = 0;
+                        profile.current().focus = None;
                     }
-                    view::page(ui, profile, &mut self.focus);
+                    view::page(ui, profile);
                 } else {
                     ui.push_id(self.generation, |ui| {
                         view::home(ui, profile, &mut self.query)

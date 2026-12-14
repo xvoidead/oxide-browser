@@ -45,6 +45,7 @@ pub struct WindowTab {
     pub input: String,
     pub title: String,
     pub doc: Option<Document>,
+    pub focus: Option<oxide_browser::dom::NodeId>,
     pub pictures: super::pictures::Pictures,
     pub forms: super::forms::Panel,
     pub load: Option<PageLoad>,
@@ -62,6 +63,7 @@ impl WindowTab {
             title: String::new(),
             doc: None,
             forms: Default::default(),
+            focus: None,
             pictures: Default::default(),
             load: None,
             error: None,
@@ -119,6 +121,7 @@ impl WindowTab {
                 }
                 self.input = doc.url().to_string();
                 self.title = doc.title().chars().take(100).collect();
+                self.focus = None;
                 self.forms = super::forms::Panel::new(&doc);
                 self.pictures = super::pictures::Pictures::new(&doc);
                 self.doc = Some(doc);

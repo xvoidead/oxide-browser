@@ -61,6 +61,15 @@ impl Focus {
 }
 
 impl<'a> Page<'a> {
+    /// Restore a rendered link after reflow of the same document.
+    pub fn restore_focus(&mut self, node: crate::dom::NodeId) {
+        self.focus.cursor = self
+            .focus
+            .stops
+            .iter()
+            .position(|stop| self.links[stop.id].element.id() == node);
+    }
+
     pub fn focused_link(&self) -> Option<&Link<'a>> {
         self.links.get(self.focus.id()?)
     }

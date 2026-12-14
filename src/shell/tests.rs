@@ -98,7 +98,7 @@ fn app() -> Browser {
         drawer: None,
         query: String::new(),
         download_url: String::new(),
-        focus: 0,
+
         dir: PathBuf::new(),
         tx: mpsc::channel().0,
         errors: mpsc::channel().1,

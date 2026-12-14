@@ -51,3 +51,17 @@ fn wrapped_link_has_one_stop_and_scroll_reveals_target() {
     p.key(ShiftTab);
     assert_eq!(p.focus_scroll(32, top), 8);
 }
+
+#[test]
+fn reverse_after_reflow_preserves_node() {
+    let d = doc("<a href=a>First link</a> <a href=b>Last</a>");
+    let mut wide = Page::flow(&d, 500, |_| 30).unwrap();
+    wide.key(Tab);
+    let id = wide.focused_link().unwrap().element.id();
+    let mut narrow = Page::flow(&d, 50, |_| 30).unwrap();
+    narrow.restore_focus(id);
+    narrow.key(ShiftTab);
+    assert_eq!(narrow.focused_link().unwrap().url.path(), "/b");
+    narrow.key(Tab);
+    assert_eq!(narrow.focused_link().unwrap().element.id(), id);
+}
