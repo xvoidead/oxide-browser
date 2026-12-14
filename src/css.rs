@@ -25,7 +25,7 @@ pub(crate) enum Align {
     Right,
 }
 
-type Rank = (bool, u8, usize);
+type Rank = (bool, u32, usize);
 #[derive(Default, Copy, Clone)]
 struct Cascade {
     color: Option<(Rank, [u8; 3])>,
@@ -69,13 +69,27 @@ fn rgb(s: &str) -> Option<[u8; 3]> {
 }
 
 impl Cascade {
+    fn set_weight(&mut self, weight: u32) {
+        if let Some((rank, _)) = &mut self.color {
+            rank.1 = weight;
+        }
+        if let Some((rank, _)) = &mut self.align {
+            rank.1 = weight;
+        }
+        if let Some((rank, _)) = &mut self.line_height {
+            rank.1 = weight;
+        }
+        if let Some((rank, _)) = &mut self.display {
+            rank.1 = weight;
+        }
+    }
     fn merge(&mut self, other: Self) {
         choose(&mut self.color, other.color);
         choose(&mut self.display, other.display);
         choose(&mut self.align, other.align);
         choose(&mut self.line_height, other.line_height);
     }
-    fn parse(&mut self, body: &str, specificity: u8, order: usize) {
+    fn parse(&mut self, body: &str, specificity: u32, order: usize) {
         for decl in body.split(';') {
             let Some((key, value)) = decl.split_once(':') else {
                 continue;
@@ -136,7 +150,7 @@ impl Styles {
         Self::with_sheets(dom, &HashMap::new())
     }
     pub(crate) fn with_sheets(dom: &Dom, sheets: &HashMap<NodeId, String>) -> Self {
-        let mut rules = HashMap::<String, Cascade>::new();
+        let mut rules = HashMap::<String, Vec<(Selector, Cascade)>>::new();
         let mut order = 0;
         for tag in dom
             .elements()
@@ -164,30 +178,30 @@ impl Styles {
                     let mut declarations = Cascade::default();
                     declarations.parse(body, 0, order);
                     for selector in selectors.split(',').map(str::trim).take(256) {
-                        let (key, weight) = match selector.as_bytes().first() {
-                            Some(b'#') => (selector.to_owned(), 3),
-                            Some(b'.') => (selector.to_owned(), 2),
-                            Some(b'*') => (selector.to_owned(), 0),
-                            _ => (selector.to_ascii_lowercase(), 1),
+                        let Some((key, selector, weight)) = Selector::parse(selector) else {
+                            continue;
                         };
                         let mut rule = declarations;
-                        if let Some((ref mut rank, _)) = rule.color {
-                            rank.1 = weight;
-                        }
-                        if let Some((ref mut rank, _)) = rule.display {
-                            rank.1 = weight;
-                        }
-                        rules.entry(key).or_default().merge(rule);
+                        rule.set_weight(weight);
+                        rules.entry(key).or_default().push((selector, rule));
                     }
                 }
             }
         }
         let mut result = Self::default();
+        let mut budget = 4_000_000usize;
         for n in dom.elements() {
             let mut c = Cascade::default();
             let mut apply = |key: &str| {
-                if let Some(rule) = rules.get(key) {
-                    c.merge(*rule)
+                if let Some(group) = rules.get(key) {
+                    for (selector, rule) in group {
+                        if budget == 0 {
+                            break;
+                        }
+                        if selector.matches(n, &mut budget) {
+                            c.merge(*rule);
+                        }
+                    }
                 }
             };
             if !rules.is_empty() {
@@ -203,7 +217,7 @@ impl Styles {
                 }
             }
             if let Some(inline) = n.attr("style") {
-                c.parse(inline, 4, order + 1);
+                c.parse(inline, u32::MAX, order + 1);
             }
             if c.align.is_some()
                 || c.line_height.is_some()
@@ -225,5 +239,104 @@ impl Styles {
     }
     pub fn get(&self, n: NodeRef<'_>) -> Style {
         self.0.get(&n.id()).copied().unwrap_or_default()
+    }
+}
+
+// Match right-to-left. Each component stores whether its left neighbor
+// must be the immediate parent. Limit both selector depth and DOM work.
+struct Selector(Vec<(Vec<String>, bool)>);
+impl Selector {
+    fn parse(source: &str) -> Option<(String, Self, u32)> {
+        if source.len() > 512 {
+            return None;
+        }
+        let mut parts = Vec::new();
+        let mut direct = false;
+        let mut weight = 0;
+        for part in source.replace('>', " > ").split_ascii_whitespace() {
+            if part == ">" {
+                if parts.is_empty() || direct {
+                    return None;
+                }
+                direct = true;
+                continue;
+            }
+            if parts.len() == 16 {
+                return None;
+            }
+            let mut tests = Vec::new();
+            let mut tail = part;
+            while !tail.is_empty() {
+                let prefix = tail.starts_with(['#', '.']);
+                let from = usize::from(prefix);
+                let end = tail[from..]
+                    .find(['#', '.'])
+                    .map_or(tail.len(), |i| i + from);
+                let (test, rest) = tail.split_at(end);
+                if test != "*"
+                    && (end == from
+                        || !test[from..]
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')))
+                {
+                    return None;
+                }
+                weight += match test.as_bytes()[0] {
+                    b'#' => 1 << 20,
+                    b'.' => 1 << 10,
+                    b'*' => 0,
+                    _ => 1,
+                };
+                tests.push(if prefix {
+                    test.to_owned()
+                } else {
+                    test.to_ascii_lowercase()
+                });
+                tail = rest;
+            }
+            parts.push((tests, direct));
+            direct = false;
+        }
+        if direct {
+            return None;
+        }
+        let key = parts.last()?.0.last()?.clone();
+        Some((key, Self(parts), weight))
+    }
+
+    fn matches(&self, n: NodeRef<'_>, budget: &mut usize) -> bool {
+        // The index already matched the rightmost token.
+        if self.0.len() == 1 && self.0[0].0.len() == 1 {
+            *budget -= 1;
+            return true;
+        }
+        let mut stack = vec![(n, self.0.len() - 1, false)];
+        while let Some((node, i, ancestors)) = stack.pop() {
+            if *budget == 0 {
+                return false;
+            }
+            *budget -= 1;
+            let (tests, direct) = &self.0[i];
+            if ancestors && let Some(parent) = node.parent() {
+                stack.push((parent, i, true));
+            }
+            if !tests.iter().all(|s| match s.as_bytes()[0] {
+                b'#' => node.attr("id") == Some(&s[1..]),
+                b'.' => node
+                    .attr("class")
+                    .is_some_and(|v| v.split_ascii_whitespace().any(|c| c == &s[1..])),
+                b'*' => node.html_name().is_some(),
+                _ => node.html_name() == Some(s.as_str()),
+            }) {
+                continue;
+            }
+            if i == 0 {
+                return true;
+            }
+            if let Some(parent) = node.parent() {
+                stack.push((parent, i - 1, !direct));
+            }
+        }
+        false
     }
 }

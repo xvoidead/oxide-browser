@@ -137,3 +137,18 @@ fn block_metrics_follow_cascade_wrapping_and_hit_testing() {
     assert!(page.link_at(300, 0, 39, 41).is_none());
     assert_eq!(page.link_at(300, 0, 40, 41).unwrap().url.path(), "/ok");
 }
+
+#[test]
+fn compound_selectors_and_per_property_specificity() {
+    let d = parse(
+        "<style>#root > p.title {text-align:right;line-height:38px} p{line-height:26px;text-align:left} main .title a.x{color:red} main > a.x{display:none} a{color:blue}</style><main id=root><p class='title'><a class='x y' href=go>go</a></p><a class=x href=skip>skip</a></main>",
+    );
+    let p = Page::flow(&d, 100, |_| 12).unwrap();
+    let v = p.layout.viewport(200, 0);
+    let fs: Vec<_> = v.visible().collect();
+    assert_eq!(fs.len(), 1);
+    assert_eq!(
+        (fs[0].x, fs[0].height, fs[0].color),
+        (80, 38, Some([255, 0, 0]))
+    );
+}
