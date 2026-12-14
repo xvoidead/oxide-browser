@@ -44,3 +44,36 @@ fn local_page_reflows_and_scrolls() {
         Err(RenderError::InvalidFont)
     ));
 }
+
+#[test]
+fn cascade_inherits_and_hides_links() {
+    use oxide_browser::interaction::Key;
+    let d = parse(
+        "<style>/* rules */p {color:blue} .x{color:#abc} #id{color:red!important} .hide {display:none} span {display:block}</style><p class=x>one<span>two</span></p><p id=id style='color:green'>three</p><a class=hide href=a>skip</a><a href=b>next</a>",
+    );
+    let mut page = Page::flow(&d, 500, |_| 8).unwrap();
+    {
+        let v = page.layout.viewport(500, 0);
+        let fs: Vec<_> = v.visible().collect();
+        assert_eq!(fs.len(), 4);
+        assert_eq!(fs[0].color, Some([170, 187, 204]));
+        assert_eq!(fs[1].color, fs[0].color);
+        assert!(fs[1].y > fs[0].y);
+        assert_eq!(fs[2].color, Some([255, 0, 0]));
+    }
+    page.key(Key::Tab);
+    assert_eq!(page.focused_link().unwrap().url.path(), "/b");
+}
+
+#[test]
+fn inline_and_order_resolve_independently() {
+    let d = parse(
+        "<style>.a {color: red} .b,div {color:#010203}</style><p class='b a'>x</p><p class=a style='display:inline;color:#123456;color:#ø'>y</p>",
+    );
+    let p = Page::flow(&d, 500, |_| 8).unwrap();
+    let v = p.layout.viewport(100, 0);
+    assert_eq!(
+        v.visible().map(|f| f.color).collect::<Vec<_>>(),
+        [Some([1, 2, 3]), Some([18, 52, 86])]
+    );
+}

@@ -224,7 +224,9 @@ pub fn page(ui: &mut Ui, profile: &mut Profile, focus: &mut i32) {
                 Color32::LIGHT_YELLOW,
             );
         }
-        let color = if f.link.is_some() {
+        let color = if let Some([r, g, b]) = f.color {
+            Color32::from_rgb(r, g, b)
+        } else if f.link.is_some() {
             Color32::from_rgb(48, 72, 202)
         } else {
             INK

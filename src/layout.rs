@@ -22,6 +22,7 @@ pub struct FlowBlock<'b, 'a> {
 pub struct Fragment<'a> {
     pub text: &'a str,
     pub link: Option<usize>,
+    pub color: Option<[u8; 3]>,
     pub x: u32,
     pub y: u32,
     pub width: u32,
@@ -51,13 +52,15 @@ impl<'a> Layout<'a> {
         blocks: &[FlowBlock<'_, 'a>],
         mut measure: impl FnMut(&str) -> u32,
     ) -> Result<Self, LayoutError> {
-        Self::flow_with_spacing(width, blocks, |word, space| (measure(word.text), space))
+        Self::flow_with_spacing(width, blocks, |word, space| {
+            (measure(word.text), space, None)
+        })
     }
 
     pub(crate) fn flow_with_spacing(
         width: u32,
         blocks: &[FlowBlock<'_, 'a>],
-        mut metrics: impl FnMut(&Word, u32) -> (u32, u32),
+        mut metrics: impl FnMut(&Word, u32) -> (u32, u32, Option<[u8; 3]>),
     ) -> Result<Self, LayoutError> {
         let mut fragments = Vec::new();
         let mut y = 0;
@@ -69,7 +72,7 @@ impl<'a> Layout<'a> {
             let right = width.saturating_sub(block.padding);
             let mut end = None;
             for word in block.words.iter().filter(|w| !w.text.is_empty()) {
-                let (advance, space) = metrics(word, block.space);
+                let (advance, space, color) = metrics(word, block.space);
                 let mut x = block.padding;
                 if let Some(previous) = end {
                     if let Some(next) = u32::checked_add(previous, space)
@@ -84,6 +87,7 @@ impl<'a> Layout<'a> {
                 fragments.push(Fragment {
                     text: word.text,
                     link: word.link,
+                    color,
                     x,
                     y,
                     width: advance,

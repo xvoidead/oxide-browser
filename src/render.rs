@@ -7,7 +7,7 @@ use crate::{
 use ab_glyph::{Font, FontRef, ScaleFont, point};
 use std::collections::HashMap;
 
-use crate::interaction::Focus;
+use crate::{css::Display, interaction::Focus};
 
 pub struct Page<'a> {
     pub(crate) focus: Focus,
@@ -33,16 +33,19 @@ impl<'a> Page<'a> {
         let mut gaps = Vec::new();
         let mut gap = false;
         // None marks the end of a block. Avoid recursion on deeply nested input.
-        let mut stack = vec![Some((doc.dom().root(), None))];
+        let mut stack = vec![Some((doc.dom().root(), None, None))];
         while let Some(event) = stack.pop() {
-            let Some((node, link)) = event else {
+            let Some((node, link, inherited)) = event else {
                 if !row.is_empty() {
                     rows.push(std::mem::take(&mut row));
                 }
                 continue;
             };
             let name = node.html_name();
-            if node.attr("hidden").is_some()
+            let style = doc.styles.get(node);
+            let color = style.color.or(inherited);
+            if style.display == Some(Display::None)
+                || node.attr("hidden").is_some()
                 || matches!(
                     name,
                     Some("head" | "script" | "style" | "template" | "title" | "iframe")
@@ -54,14 +57,14 @@ impl<'a> Page<'a> {
                 for part in text.split_inclusive([' ', '\t', '\n', '\r', '\x0c']) {
                     let token = part.trim_end_matches([' ', '\t', '\n', '\r', '\x0c']);
                     if !token.is_empty() {
-                        gaps.push(gap);
+                        gaps.push((gap, color));
                         row.push(Word { text: token, link });
                     }
                     gap = token.len() != part.len();
                 }
                 continue;
             }
-            if matches!(
+            let default_block = matches!(
                 name,
                 Some(
                     "p" | "div"
@@ -87,14 +90,19 @@ impl<'a> Page<'a> {
                         | "br"
                         | "hr"
                 )
-            ) {
+            );
+            if style.display.map_or(default_block, |d| d == Display::Block) || name == Some("br") {
                 if !row.is_empty() || name == Some("br") {
                     rows.push(std::mem::take(&mut row));
                 }
                 stack.push(None);
             }
             let link = ids.get(&node.id()).copied().or(link);
-            stack.extend(node.children().rev().map(|child| Some((child, link))));
+            stack.extend(
+                node.children()
+                    .rev()
+                    .map(|child| Some((child, link, color))),
+            );
         }
         if !row.is_empty() {
             rows.push(row);
@@ -111,10 +119,8 @@ impl<'a> Page<'a> {
             .collect();
         let mut gaps = gaps.into_iter();
         let layout = Layout::flow_with_spacing(width, &blocks, |word, space| {
-            (
-                measure(word.text),
-                if gaps.next() == Some(true) { space } else { 0 },
-            )
+            let (gap, color) = gaps.next().unwrap_or_default();
+            (measure(word.text), if gap { space } else { 0 }, color)
         })?;
         let focus = Focus::new(&layout, &links);
         Ok(Self {
@@ -179,11 +185,11 @@ impl<'a> Renderer<'a> {
                     rgb.as_chunks_mut::<3>().0[start..end].fill([255, 218, 100]);
                 }
             }
-            let color = if f.link.is_some() {
+            let color = f.color.unwrap_or(if f.link.is_some() {
                 [20, 82, 200]
             } else {
                 [24, 30, 40]
-            };
+            });
             let baseline =
                 (i64::from(f.y) - i64::from(view.scroll_offset())) as f32 + font.ascent() + 2.;
             let mut x = f.x as f32;

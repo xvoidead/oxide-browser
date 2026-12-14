@@ -4,6 +4,7 @@ use crate::dom::{Dom, NodeRef};
 use crate::{NavigationError, Url, validate};
 
 pub struct Document {
+    pub(crate) styles: crate::css::Styles,
     dom: Dom,
     title: String,
     url: Url,
@@ -42,6 +43,7 @@ impl Document {
             .find_map(|e| e.attr("href"))
             .and_then(|href| resolve(&final_url, href).ok());
         Ok(Self {
+            styles: crate::css::Styles::new(&dom),
             dom,
             title,
             url: final_url,
