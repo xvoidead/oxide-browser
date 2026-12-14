@@ -20,10 +20,16 @@ fn main() {
             html,
         )
         .unwrap();
+        let mut heights = Vec::new();
         for width in [152, 480] {
             let mut renderer = Renderer::new(&doc, width, &font).unwrap();
             let rgb = renderer.paint(112, 0).unwrap();
             assert!(rgb.as_chunks::<3>().0.iter().any(|p| p[2] > p[0]));
+            heights.push(renderer.page.layout.height());
+            let offset = renderer.page.layout.viewport(24, 12).scroll_offset() as usize;
+            let start = offset * width as usize * 3;
+            let crop = renderer.paint(24, 12).unwrap();
+            assert!(crop.as_slice() == &rgb[start..start + crop.len()]);
             renderer.page.key(oxide_browser::interaction::Key::Tab);
             let focused = renderer.paint(112, 0).unwrap();
             assert_ne!(focused, rgb);
@@ -36,6 +42,9 @@ fn main() {
                     .write_image_data(&frame)
                     .unwrap();
             }
+        }
+        if name == "index" {
+            assert!(heights[0] > heights[1]);
         }
     }
 }

@@ -140,6 +140,7 @@ impl<'a> Page<'a> {
 pub struct Renderer<'a> {
     pub page: Page<'a>,
     font: FontRef<'a>,
+    face: rustybuzz::Face<'a>,
     width: u32,
 }
 
@@ -150,20 +151,34 @@ pub enum RenderError {
     FrameTooLarge,
 }
 
+fn shape(face: &rustybuzz::Face<'_>, text: &str) -> rustybuzz::GlyphBuffer {
+    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    buffer.push_str(text);
+    buffer.guess_segment_properties();
+    rustybuzz::shape(face, &[], buffer)
+}
+
 impl<'a> Renderer<'a> {
     pub fn new(doc: &'a Document, width: u32, font_bytes: &'a [u8]) -> Result<Self, RenderError> {
         let font = FontRef::try_from_slice(font_bytes).map_err(|_| RenderError::InvalidFont)?;
-        let scaled = font.as_scaled(20.0);
+        let face = rustybuzz::Face::from_slice(font_bytes, 0).ok_or(RenderError::InvalidFont)?;
+        let scale = font.as_scaled(20.).h_scale_factor();
         let page = Page::flow(doc, width, |s| {
-            s.chars()
-                .map(|c| scaled.h_advance(scaled.glyph_id(c)))
-                .sum::<f32>()
-                .ceil() as u32
+            let advance = shape(&face, s)
+                .glyph_positions()
+                .iter()
+                .map(|pos| pos.x_advance as f32)
+                .sum::<f32>();
+            (advance * scale).ceil() as u32
         })
         .map_err(RenderError::Layout)?;
-        Ok(Self { page, font, width })
+        Ok(Self {
+            page,
+            font,
+            face,
+            width,
+        })
     }
-
     /// Packed RGB8 pixels on white. Limit the frame allocation to 64 MiB.
     pub fn paint(&self, height: u32, scroll: u32) -> Result<Vec<u8>, RenderError> {
         let len = self
@@ -193,13 +208,21 @@ impl<'a> Renderer<'a> {
             let baseline =
                 (i64::from(f.y) - i64::from(view.scroll_offset())) as f32 + font.ascent() + 2.;
             let mut x = f.x as f32;
-            for c in f.text.chars() {
+            let run = shape(&self.face, f.text);
+            let scale = font.h_scale_factor();
+            for (info, pos) in run.glyph_infos().iter().zip(run.glyph_positions()) {
                 if x >= self.width as f32 {
                     break;
                 }
-                let id = font.glyph_id(c);
-                let glyph = id.with_scale_and_position(20., point(x, baseline));
-                x += font.h_advance(id);
+                let id = ab_glyph::GlyphId(info.glyph_id as u16);
+                let glyph = id.with_scale_and_position(
+                    20.,
+                    point(
+                        x + pos.x_offset as f32 * scale,
+                        baseline - pos.y_offset as f32 * scale,
+                    ),
+                );
+                x += pos.x_advance as f32 * scale;
                 if let Some(outline) = font.outline_glyph(glyph) {
                     let min = outline.px_bounds().min;
                     outline.draw(|dx, dy, a| {
