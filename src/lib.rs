@@ -3,6 +3,7 @@
 
 pub mod document;
 pub mod dom;
+pub mod forms;
 pub mod interaction;
 pub mod layout;
 pub mod local;
