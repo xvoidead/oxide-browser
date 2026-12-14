@@ -21,6 +21,7 @@ use tokio::{
 pub enum Error {
     Setup,
     Worker,
+    Storage,
     Busy,
     Timeout,
     Connect,
